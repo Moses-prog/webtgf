@@ -674,6 +674,18 @@
             </div>
         </div>
 
+        <div class="list-item" onclick="openModal('signals')">
+            <div class="icon-box"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg></div>
+            <div class="item-text">
+                <div class="item-title">Mines Signal Images</div>
+                <div class="item-subtitle" id="sub-signals">Upload multiple photos for Mines signal posts</div>
+            </div>
+            <div class="item-right">
+                <span class="chip off" id="chip-signals">OFF</span>
+                <svg class="chevron" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </div>
+        </div>
+
         <div class="list-item" onclick="openModal('video')">
             <div class="icon-box"><svg viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg></div>
             <div class="item-text">
@@ -996,8 +1008,11 @@
             return "";
         }
 
-        function getAuthHeaders() {
-            const headers = { 'Content-Type': 'application/json' };
+        function getAuthHeaders(includeJsonContentType = true) {
+            const headers = {};
+            if (includeJsonContentType) {
+                headers['Content-Type'] = 'application/json';
+            }
             if (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) {
                 headers['X-Telegram-Init-Data'] = window.Telegram.WebApp.initData;
             }
@@ -1719,6 +1734,7 @@
                     { key: 'sleep', label: 'Sleep Mode', bot_cmd: '/sleep', default_title: 'Sleep Mode', default_msg: 'Pause forwarding during quiet night hours.', default_btn: 'Open Sleep Mode' },
                     { key: 'deletion', label: 'Deletion Suite', bot_cmd: '/deletion', default_title: 'Deletion Suite', default_msg: 'Mirror deletions and keep only the latest N posts.', default_btn: 'Open Deletion Suite' },
                     { key: 'settings', label: 'Filters & Anti-Ban Switches', bot_cmd: '/settings', default_title: 'Safety Filters', default_msg: 'Enable Smart Delay, Payment Stripper, and Voice Filter.', default_btn: 'Open Filters' },
+                    { key: 'signals', label: 'Mines Signal Multi-Image Replacer', bot_cmd: '/signals', default_title: 'Mines Signal Multi-Image Pool', default_msg: 'Upload multiple winning Mines board photos. Whenever a Mines signal post arrives, WP Relay replaces its photo automatically!', default_btn: 'Open Mines Signal Images' },
                     { key: 'instructions', label: 'How to Use Guide', bot_cmd: '/guide', default_title: 'Updated Bot Guide', default_msg: 'Read the complete step-by-step WP Relay guide.', default_btn: 'Open Guide' }
                 ];
                 window._adminFeatureCatalog = catalog;
@@ -1731,59 +1747,59 @@
                 tabHtml = `
                     <div class="form-card">
                         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                            <span class="form-label" style="margin-bottom:0;">Mini App What's New Modal</span>
+                            <span class="form-label" style="margin-bottom:0;">Mini App What's New Popup</span>
                             <span class="chip ${wn.active ? 'active' : 'off'}" id="wn-admin-status">${wn.active ? 'ACTIVE LIVE' : 'HIDDEN'}</span>
                         </div>
-                        <div class="form-hint">Choose any feature below. When users click <b>Go</b> in the Mini App, it jumps straight to that feature; in Bot/Channel broadcasts, it runs that feature command inside the bot!</div>
+                        <div class="form-hint">Pick any feature below and write a short announcement. In the Mini App, tapping the button opens that page directly. If you send it to the Bot or Channel, tapping the button runs that feature right inside the Bot.</div>
 
                         <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; color:var(--text-main); margin:10px 0;">
                             <input type="checkbox" id="chk-wn-active" ${wn.active !== false ? 'checked' : ''} style="width:17px; height:17px; accent-color:var(--accent);">
-                            <span>Show What's New popup to Mini App users</span>
+                            <span>Show this popup when users open the Mini App</span>
                         </label>
 
-                        <div class="form-label" style="margin-top:8px;">Target Feature ("Go" Destination)</div>
+                        <div class="form-label" style="margin-top:8px;">1. Feature Destination (Where "Go" Takes Users)</div>
                         <select id="sel-wn-feature" class="form-input" style="margin-bottom:8px;" onchange="adminFillWhatsNewPreset(false)">
                             ${featureOptions}
                         </select>
-                        <button type="button" class="btn-sm-action" style="margin-bottom:10px;" onclick="adminFillWhatsNewPreset(true)">Auto-Fill Title & Description from Feature</button>
+                        <button type="button" class="btn-sm-action" style="margin-bottom:10px;" onclick="adminFillWhatsNewPreset(true)">Fill Suggested Title & Description</button>
 
-                        <div class="form-label">Badge Label</div>
+                        <div class="form-label">Small Top Tag (Badge)</div>
                         <input type="text" id="inp-wn-badge" class="form-input" value="${escapeHtml(wn.badge || "WHAT'S NEW")}" placeholder="NEW FEATURE" style="margin-bottom:8px;">
 
-                        <div class="form-label">Modal Headline</div>
+                        <div class="form-label">2. Popup Headline</div>
                         <input type="text" id="inp-wn-title" class="form-input" value="${escapeHtml(wn.title || selMeta.default_title)}" placeholder="Smart Multi-Link & Link Rules" style="margin-bottom:8px;">
 
-                        <div class="form-label">Announcement Message</div>
-                        <textarea id="inp-wn-msg" class="form-input" rows="3" style="min-height:86px; resize:vertical; margin-bottom:8px;" placeholder="Explain what's new and how users can use it...">${escapeHtml(wn.message || selMeta.default_msg)}</textarea>
+                        <div class="form-label">Plain Explanation for Users</div>
+                        <textarea id="inp-wn-msg" class="form-input" rows="3" style="min-height:86px; resize:vertical; margin-bottom:8px;" placeholder="Explain in simple words what changed and how to try it...">${escapeHtml(wn.message || selMeta.default_msg)}</textarea>
 
-                        <div class="form-label">"Go" Button Text</div>
-                        <input type="text" id="inp-wn-btn-text" class="form-input" value="${escapeHtml(wn.button_text || selMeta.default_btn)}" placeholder="Open Feature" style="margin-bottom:8px;">
+                        <div class="form-label">Button Label</div>
+                        <input type="text" id="inp-wn-btn-text" class="form-input" value="${escapeHtml(wn.button_text || selMeta.default_btn)}" placeholder="Try It Now" style="margin-bottom:8px;">
 
-                        <div class="form-label">Optional Banner Image URL</div>
-                        <input type="text" id="inp-wn-img" class="form-input" value="${escapeHtml(wn.image_url || '')}" placeholder="https://.../banner.png (optional)" style="margin-bottom:12px;">
+                        <div class="form-label">Optional Image Link</div>
+                        <input type="text" id="inp-wn-img" class="form-input" value="${escapeHtml(wn.image_url || '')}" placeholder="https://.../banner.png (leave empty if none)" style="margin-bottom:12px;">
                     </div>
 
                     <div class="form-card">
-                        <div class="form-label">Optional Broadcast (When Publishing)</div>
-                        <div class="form-hint">Also deliver this What's New announcement with a clickable Go button to Bot users and/or your Official Channel.</div>
+                        <div class="form-label">3. Optional: Also Send to Bot or Channel</div>
+                        <div class="form-hint">Turn these on only if you also want to message bot users or post to your channel with a button that opens this feature in the bot.</div>
 
                         <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; color:var(--text-main); margin-bottom:8px;">
                             <input type="checkbox" id="chk-wn-bot" style="width:17px; height:17px; accent-color:var(--accent);">
-                            <span>Also broadcast to Bot Users (button runs feature in Bot)</span>
+                            <span>Send DM to Bot Users (button opens feature in Bot)</span>
                         </label>
                         <label style="display:flex; align-items:center; gap:8px; font-size:11px; color:var(--text-muted); margin:0 0 12px 24px;">
                             <input type="checkbox" id="chk-wn-bot-preview" style="width:15px; height:15px; accent-color:var(--accent);">
-                            <span>Preview Bot DM to Admin only (do not send to all tenants)</span>
+                            <span>Test on me first (send Bot DM to Admin only, not tenants)</span>
                         </label>
 
                         <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; color:var(--text-main); margin-bottom:8px;">
                             <input type="checkbox" id="chk-wn-channel" style="width:17px; height:17px; accent-color:var(--accent);">
-                            <span>Also publish to Official Channel (button opens Bot feature)</span>
+                            <span>Post to Official Channel (button opens Bot feature)</span>
                         </label>
                         <input type="text" id="inp-wn-channel-target" class="form-input" value="@webtgfv1" placeholder="@webtgfv1" style="margin-bottom:8px;">
                         <label style="display:flex; align-items:center; gap:8px; font-size:11px; color:var(--text-muted); margin-bottom:12px;">
                             <input type="checkbox" id="chk-wn-channel-pin" style="width:15px; height:15px; accent-color:var(--accent);">
-                            <span>Pin announcement in Channel</span>
+                            <span>Pin this post in the Channel</span>
                         </label>
 
                         <button type="button" class="btn-submit" id="btn-wn-publish" style="margin-top:0;" onclick="adminSaveWhatsNew()">Publish What's New</button>
@@ -3113,6 +3129,8 @@
                     document.getElementById('chip-img').className = 'chip off';
                 }
 
+                updateSignalsSummaryUI(data);
+
                 // Video Badge & Subtitle
                 const videoBadge = document.getElementById('badge-video');
                 if (toggles.video_swap_unlocked === false && !data.is_admin) {
@@ -3303,8 +3321,8 @@
                 document.getElementById('modal-input-2').placeholder = 'Replace with (e.g. newpromo)';
                 renderSwapsModal(currentUserData.text_swaps || {});
             } else if (type === 'links') {
-                titleEl.innerText = 'Global Links & Usernames';
-                subEl.innerText = 'Replace all links and @usernames with your own.';
+                titleEl.innerText = 'Links & @Usernames';
+                subEl.innerText = 'Swap 1 link, 2 different links, or @usernames automatically.';
                 customBody.style.display = 'block';
                 renderLinksCustomModal();
             } else if (type === 'cta') {
@@ -3317,6 +3335,11 @@
                 subEl.innerText = 'Replace incoming media with your custom image.';
                 customBody.style.display = 'block';
                 renderMediaCustomModal('image');
+            } else if (type === 'signals') {
+                titleEl.innerText = 'Mines Signal Multi-Image Pool';
+                subEl.innerText = 'Auto-swap photos on Mines Casino signal posts from your uploaded images.';
+                customBody.style.display = 'block';
+                renderSignalsCustomModal();
             } else if (type === 'video') {
                 titleEl.innerText = 'Video Swapper';
                 subEl.innerText = 'Replace incoming video files with your video.';
@@ -3539,7 +3562,7 @@
             const globalUser = String(data.replace_all_usernames_with || '').trim();
 
             if (rules.length > 0 && multiSlots.length > 0) {
-                subEl.innerText = `${rules.length} specific rule${rules.length === 1 ? '' : 's'} + ${multiSlots.length} fallback link${multiSlots.length === 1 ? '' : 's'}`;
+                subEl.innerText = `${rules.length} specific link rule${rules.length === 1 ? '' : 's'} + ${multiSlots.length} backup link${multiSlots.length === 1 ? '' : 's'}`;
                 chipEl.innerText = 'ACTIVE';
                 chipEl.className = 'chip active';
             } else if (rules.length > 0) {
@@ -3547,19 +3570,19 @@
                 chipEl.innerText = 'ACTIVE';
                 chipEl.className = 'chip active';
             } else if (multiSlots.length > 1) {
-                subEl.innerText = `${multiSlots.length} positional multi-links active`;
+                subEl.innerText = `${multiSlots.length}-link order mode active`;
                 chipEl.innerText = 'MULTI';
                 chipEl.className = 'chip active';
             } else if (multiSlots.length === 1) {
-                subEl.innerText = `Active: ${multiSlots[0]}`;
+                subEl.innerText = `All links -> ${multiSlots[0]}`;
                 chipEl.innerText = 'ACTIVE';
                 chipEl.className = 'chip active';
             } else if (globalUser) {
-                subEl.innerText = `Username: ${globalUser}`;
+                subEl.innerText = `All @mentions -> ${globalUser}`;
                 chipEl.innerText = 'ACTIVE';
                 chipEl.className = 'chip active';
             } else {
-                subEl.innerText = 'Map 2+ links, custom rules & @mentions';
+                subEl.innerText = 'Swap 1 link, 2 different links, or @usernames';
                 chipEl.innerText = 'OFF';
                 chipEl.className = 'chip off';
             }
@@ -3572,45 +3595,58 @@
             const rulesHtml = rules.map((r, i) => `
                 <div class="item-row">
                     <div style="min-width:0; flex:1; padding-right:8px;">
-                        <div style="font-size:13px; font-weight:600; color:var(--text-main); word-break:break-all;">Match: ${escapeHtml(r.match)}</div>
-                        <div style="font-size:11px; color:var(--text-muted); word-break:break-all;">${r.replace && r.replace.toUpperCase() !== 'KEEP' ? '&rarr; ' + escapeHtml(r.replace) : '&#128274; KEEP ORIGINAL (untouched)'}</div>
+                        <div style="font-size:13px; font-weight:600; color:var(--text-main); word-break:break-all;">If old link has: ${escapeHtml(r.match)}</div>
+                        <div style="font-size:11px; color:var(--text-muted); word-break:break-all;">${r.replace && r.replace.toUpperCase() !== 'KEEP' ? 'Changes to &rarr; ' + escapeHtml(r.replace) : '&#128274; Stays untouched (Keep Original)'}</div>
                     </div>
                     <button class="btn-del" onclick="deleteLinkRule(${i})" aria-label="Delete link rule"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>
                 </div>
             `).join('');
 
             custom.innerHTML = `
+                <div class="form-card" style="border: 1px solid rgba(99,102,241,0.35);">
+                    <div class="form-label" style="color:var(--accent);">Quick Guide: How to Handle 2 Different Links</div>
+                    <div class="form-hint" style="margin-bottom:0; line-height:1.5;">
+                        Suppose a post has <b>2 different links</b> (for example, a Register link AND a Telegram/Bonus link):<br>
+                        <b>&bull; Easiest Way (Box 1 below):</b> Make a rule for each link — e.g. if old link contains <code>site1</code> &rarr; swap to your 1st link; if it contains <code>site2</code> &rarr; swap to your 2nd link (or leave blank to keep untouched).<br>
+                        <b>&bull; Link Order Way (Box 2 below):</b> Put 2 links on separate lines in Box 2. Line 1 replaces the 1st link in the post; Line 2 replaces the 2nd link!
+                    </div>
+                </div>
                 <div class="form-card">
-                    <div class="form-label">Specific Link Rules (Multiple Different Links)</div>
-                    <div class="form-hint">Map each source domain or link keyword to its own URL (or leave destination empty to keep the original link untouched). Runs BEFORE Global Link so each link keeps its own destination.</div>
-                    <input type="text" id="inp-rule-match" class="form-input" placeholder="When URL contains (e.g. site1.com or signup)" style="margin-bottom:8px;">
-                    <input type="text" id="inp-rule-replace" class="form-input" placeholder="Replace with URL (leave blank to KEEP original)" style="margin-bottom:8px;">
-                    <button class="btn-submit" onclick="addLinkRule()">+ Add Specific Link Rule</button>
+                    <div class="form-label">1. Swap Specific Websites or Words (For 2+ Different Links)</div>
+                    <div class="form-hint">Type any word or website from the old link, then paste your new link. Leave <b>"Your new link"</b> blank if you want that link left untouched.</div>
+                    <input type="text" id="inp-rule-match" class="form-input" placeholder="Old link contains (e.g. bet9ja or t.me/oldchat)" style="margin-bottom:8px;">
+                    <input type="text" id="inp-rule-replace" class="form-input" placeholder="Your new link (leave blank to KEEP original)" style="margin-bottom:8px;">
+                    <button class="btn-submit" onclick="addLinkRule()">+ Add Link Rule</button>
                     ${rules.length > 0 ? `<div style="margin-top:12px;">${rulesHtml}</div>` : ''}
                 </div>
                 <div class="form-card">
-                    <div class="form-label">Global / Multi-Position Fallback Links</div>
-                    <div class="form-hint"><b>One URL:</b> replaces all unmatched links.<br><b>Two+ URLs (one per line):</b> replaces 1st link &rarr; line 1, 2nd link &rarr; line 2 (write <code>KEEP</code> on a line to skip a slot).<br><b>Leave Empty:</b> only Specific Link Rules apply.</div>
+                    <div class="form-label">2. Default Link for Other Links (Optional)</div>
+                    <div class="form-hint">
+                        What should happen to any other links not listed in Box 1?<br>
+                        &bull; <b>Leave empty:</b> Only Box 1 rules change; everything else stays untouched.<br>
+                        &bull; <b>Paste 1 link:</b> Changes all other links to that single link.<br>
+                        &bull; <b>Paste 2+ links (one per line):</b> Line 1 replaces the 1st link, Line 2 replaces the 2nd link. Type <code>KEEP</code> on a line to skip that position.
+                    </div>
                     <textarea id="inp-global-link" class="form-input" rows="3" style="min-height:76px; resize:vertical;" placeholder="https://my-first-link.com&#10;https://my-second-link.com">${escapeHtml(currentUserData.replace_all_links_with || '')}</textarea>
                 </div>
                 <div class="form-card">
-                    <div class="form-label">Exclude Link Keywords</div>
-                    <div class="form-hint">Unmatched links containing these words will NOT be replaced (comma-separated).</div>
+                    <div class="form-label">3. Links to Never Change (Optional)</div>
+                    <div class="form-hint">If a link contains any of these words, it will never be changed (separate words with commas).</div>
                     <input type="text" id="inp-exclude-link" class="form-input" placeholder="example.com, t.me/vip" value="${escapeHtml(currentUserData.exclude_link_keywords || '')}">
                 </div>
                 <div class="form-card">
-                    <div class="form-label">Replace ALL Usernames With</div>
-                    <div class="form-hint">Replaces any @username mention in posts with your handler.</div>
+                    <div class="form-label">4. Change All @Usernames to Yours (Optional)</div>
+                    <div class="form-hint">Automatically replaces every <code>@someone</code> mention in the post with your own username.</div>
                     <input type="text" id="inp-global-user" class="form-input" placeholder="@MyOfficialChannel" value="${escapeHtml(currentUserData.replace_all_usernames_with || '')}">
                 </div>
-                <button class="btn-submit" onclick="saveLinksModal()">Save Link & Username Settings</button>
+                <button class="btn-submit" onclick="saveLinksModal()">Save Link Settings</button>
             `;
         }
 
         async function addLinkRule() {
             const matchVal = document.getElementById('inp-rule-match').value.trim();
             const replaceVal = document.getElementById('inp-rule-replace').value.trim();
-            if (!matchVal) return tg.showAlert("Enter the source link keyword or domain to match.");
+            if (!matchVal) return tg.showAlert("Type a word or website name from the old link first (e.g. site1.com or signup).");
             const userId = getEffectiveUserId();
 
             try {
@@ -3788,6 +3824,220 @@
         async function clearMediaModal(mType) {
             document.getElementById('inp-media-url').value = '';
             saveMediaModal(mType);
+        }
+
+        function updateSignalsSummaryUI(data) {
+            const subEl = document.getElementById('sub-signals');
+            const chipEl = document.getElementById('chip-signals');
+            if (!subEl || !chipEl) return;
+            const imgs = Array.isArray(data?.signal_images) ? data.signal_images : [];
+            const enabled = !!data?.signal_image_enabled;
+            if (enabled && imgs.length > 0) {
+                subEl.innerText = `${imgs.length} image${imgs.length === 1 ? '' : 's'} ready • Swaps Mines signals automatically`;
+                chipEl.innerText = `${imgs.length} ACTIVE`;
+                chipEl.className = 'chip active';
+            } else if (imgs.length > 0) {
+                subEl.innerText = `${imgs.length} image${imgs.length === 1 ? '' : 's'} uploaded (currently paused)`;
+                chipEl.innerText = 'PAUSED';
+                chipEl.className = 'chip off';
+            } else {
+                subEl.innerText = 'Upload multiple photos for Mines signal posts';
+                chipEl.innerText = 'OFF';
+                chipEl.className = 'chip off';
+            }
+        }
+
+        function renderSignalsCustomModal() {
+            const custom = document.getElementById('modal-custom-body');
+            const imgs = Array.isArray(currentUserData.signal_images) ? currentUserData.signal_images : [];
+            const enabled = !!currentUserData.signal_image_enabled;
+            const mode = currentUserData.signal_image_mode || 'random';
+            const keywords = currentUserData.signal_image_keywords || '';
+
+            const gridHtml = imgs.length > 0 ? `
+                <div style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; margin-top:10px;">
+                    ${imgs.map((img) => `
+                        <div style="background:rgba(255,255,255,0.05); border:1px solid var(--border-color); border-radius:12px; padding:6px; display:flex; flex-direction:column; gap:5px;">
+                            <img src="${escapeHtml(img.preview_url || img.url || '')}" alt="${escapeHtml(img.name || 'Signal image')}" style="width:100%; height:78px; object-fit:cover; border-radius:8px; background:#0f172a;">
+                            <div style="font-size:10px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(img.name || 'image')}</div>
+                            <button type="button" class="btn-sm-action" style="width:100%; color:var(--danger, #ff4d4f); padding:5px 4px; font-size:11px;" onclick="deleteSignalImage('${escapeHtml(img.id)}')">Remove</button>
+                        </div>
+                    `).join('')}
+                </div>
+            ` : '<div class="form-hint" style="margin-bottom:0; text-align:center; padding:12px 0;">No signal images uploaded yet. Pick 1 or more images above to get started!</div>';
+
+            custom.innerHTML = `
+                <div class="form-card" style="border: 1px solid rgba(99,102,241,0.35);">
+                    <div class="form-label" style="color:var(--accent);">How This Works (No Tech Skills Needed)</div>
+                    <div class="form-hint" style="margin-bottom:0; line-height:1.5;">
+                        Whenever the source channel posts a <b>Mines Signal</b> (like <code>10TH SIGNAL ON MINES CASINO</code> / <code>Set Mines</code> / <code>3 Traps</code>), the bot automatically picks one of your uploaded photos below instead of the source channel's image. Normal non-signal posts stay completely untouched!
+                    </div>
+                </div>
+                <div class="form-card">
+                    <div class="form-label">1. Upload Multiple Mines Signal Photos (${imgs.length} / 30)</div>
+                    <div class="form-hint">You can select multiple photos at once from your phone or computer.</div>
+                    <input type="file" id="inp-signal-files" class="form-input" accept="image/*" multiple style="padding:8px; margin-bottom:8px;">
+                    <button type="button" class="btn-submit" id="btn-upload-signals" onclick="uploadSignalFiles()">Upload Selected Photos</button>
+                    <div style="margin-top:12px; padding-top:12px; border-top:1px solid var(--border-color);">
+                        <div class="form-label" style="font-size:12px;">Or Paste Direct Image Links (One Per Line)</div>
+                        <textarea id="inp-signal-urls" class="form-input" rows="2" style="min-height:60px; resize:vertical; margin-bottom:8px;" placeholder="https://example.com/mines-win-1.jpg&#10;https://example.com/mines-win-2.jpg"></textarea>
+                        <button type="button" class="btn-sm-action" style="width:100%; padding:9px;" onclick="addSignalUrls()">+ Add Image Links</button>
+                    </div>
+                </div>
+                <div class="form-card">
+                    <div class="form-label">2. Mines Signal Replacement Settings</div>
+                    <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; color:var(--text-main); margin:8px 0 12px 0;">
+                        <input type="checkbox" id="chk-signal-enabled" ${enabled ? 'checked' : ''} style="width:17px; height:17px; accent-color:var(--accent);">
+                        <span>Replace images automatically on Mines signal posts</span>
+                    </label>
+                    <div class="form-label" style="font-size:12px;">How Images Are Chosen</div>
+                    <select id="sel-signal-mode" class="form-input" style="margin-bottom:10px;">
+                        <option value="random" ${mode !== 'sequence' ? 'selected' : ''}>Smart Shuffle (Avoids repeating the same image twice in a row)</option>
+                        <option value="sequence" ${mode === 'sequence' ? 'selected' : ''}>In Order (1st image, then 2nd, 3rd, etc.)</option>
+                    </select>
+                    <div class="form-label" style="font-size:12px;">Extra Trigger Words (Optional)</div>
+                    <div class="form-hint">Built-in Mines signal detection already catches <code>SIGNAL ON MINES CASINO</code>, <code>Set Mines</code>, and <code>Traps</code>. Only add words here if another format also needs replacing (comma-separated).</div>
+                    <input type="text" id="inp-signal-keywords" class="form-input" placeholder="e.g. aviator signal, lucky mines" value="${escapeHtml(keywords)}" style="margin-bottom:10px;">
+                    <button type="button" class="btn-submit" onclick="saveSignalSettings()">Save Signal Settings</button>
+                </div>
+                <div class="form-card">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                        <span class="form-label" style="margin-bottom:0;">3. Your Uploaded Pool (${imgs.length})</span>
+                        ${imgs.length > 0 ? `<button type="button" class="btn-sm-action" style="color:var(--danger, #ff4d4f);" onclick="clearAllSignalImages()">Clear All</button>` : ''}
+                    </div>
+                    ${gridHtml}
+                </div>
+            `;
+        }
+
+        async function uploadSignalFiles() {
+            const fileInput = document.getElementById('inp-signal-files');
+            const files = fileInput?.files;
+            if (!files || !files.length) {
+                tg.showAlert("Select at least 1 image first.");
+                return;
+            }
+            const btn = document.getElementById('btn-upload-signals');
+            const origText = btn ? btn.innerText : 'Upload Selected Photos';
+            if (btn) { btn.disabled = true; btn.innerText = `Uploading ${files.length} image(s)...`; }
+            const formData = new FormData();
+            formData.append('user_id', getEffectiveUserId());
+            for (const f of files) {
+                formData.append('images', f);
+            }
+            try {
+                const res = await fetch('/api/upload_signal_images', {
+                    method: 'POST',
+                    headers: getAuthHeaders(false),
+                    body: formData
+                });
+                const d = await res.json();
+                if (d.success) {
+                    currentUserData.signal_images = d.signal_images || [];
+                    currentUserData.signal_image_enabled = !!d.signal_image_enabled;
+                    updateSignalsSummaryUI(currentUserData);
+                    renderSignalsCustomModal();
+                    const warn = (d.errors && d.errors.length) ? ` (${d.errors.length} skipped)` : '';
+                    tg.showAlert(`Uploaded ${d.added} Mines signal image(s)${warn}!`);
+                } else {
+                    tg.showAlert(d.error || "Upload failed");
+                }
+            } catch (e) {
+                tg.showAlert("Network error uploading images");
+            } finally {
+                if (btn) { btn.disabled = false; btn.innerText = origText; }
+            }
+        }
+
+        async function addSignalUrls() {
+            const urlsText = (document.getElementById('inp-signal-urls')?.value || '').trim();
+            if (!urlsText) return tg.showAlert("Paste at least one http:// or https:// image link.");
+            try {
+                const res = await fetch('/api/manage_signal_images', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ user_id: getEffectiveUserId(), action: 'add_urls', urls: urlsText })
+                });
+                const d = await res.json();
+                if (d.success) {
+                    currentUserData.signal_images = d.signal_images || [];
+                    currentUserData.signal_image_enabled = !!d.signal_image_enabled;
+                    updateSignalsSummaryUI(currentUserData);
+                    renderSignalsCustomModal();
+                    tg.showAlert(`Added ${d.added} image link(s)!`);
+                } else {
+                    tg.showAlert(d.error || "Failed to add image links");
+                }
+            } catch (e) { tg.showAlert("Network error"); }
+        }
+
+        async function saveSignalSettings() {
+            const enabled = !!document.getElementById('chk-signal-enabled')?.checked;
+            const mode = document.getElementById('sel-signal-mode')?.value || 'random';
+            const keywords = (document.getElementById('inp-signal-keywords')?.value || '').trim();
+            try {
+                const res = await fetch('/api/manage_signal_images', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({
+                        user_id: getEffectiveUserId(),
+                        action: 'save_settings',
+                        enabled,
+                        mode,
+                        keywords
+                    })
+                });
+                const d = await res.json();
+                if (d.success) {
+                    currentUserData.signal_image_enabled = !!d.signal_image_enabled;
+                    currentUserData.signal_image_mode = d.signal_image_mode;
+                    currentUserData.signal_image_keywords = d.signal_image_keywords;
+                    updateSignalsSummaryUI(currentUserData);
+                    tg.showAlert("Mines signal image settings saved!");
+                } else {
+                    tg.showAlert(d.error || "Failed to save settings");
+                }
+            } catch (e) { tg.showAlert("Network error"); }
+        }
+
+        async function deleteSignalImage(imgId) {
+            try {
+                const res = await fetch('/api/manage_signal_images', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ user_id: getEffectiveUserId(), action: 'delete', image_id: imgId })
+                });
+                const d = await res.json();
+                if (d.success) {
+                    currentUserData.signal_images = d.signal_images || [];
+                    currentUserData.signal_image_enabled = !!d.signal_image_enabled;
+                    updateSignalsSummaryUI(currentUserData);
+                    renderSignalsCustomModal();
+                } else {
+                    tg.showAlert(d.error || "Could not remove image");
+                }
+            } catch (e) { tg.showAlert("Network error"); }
+        }
+
+        async function clearAllSignalImages() {
+            if (!confirm("Remove all uploaded Mines signal images?")) return;
+            try {
+                const res = await fetch('/api/manage_signal_images', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ user_id: getEffectiveUserId(), action: 'clear' })
+                });
+                const d = await res.json();
+                if (d.success) {
+                    currentUserData.signal_images = [];
+                    currentUserData.signal_image_enabled = false;
+                    updateSignalsSummaryUI(currentUserData);
+                    renderSignalsCustomModal();
+                    tg.showAlert("All signal images cleared.");
+                } else {
+                    tg.showAlert(d.error || "Could not clear images");
+                }
+            } catch (e) { tg.showAlert("Network error"); }
         }
 
         function renderWatermarkCustomModal() {
@@ -4021,7 +4271,7 @@
 
         function navigateToFeature(featureKey) {
             const key = String(featureKey || 'links').trim().toLowerCase();
-            if (['sources', 'targets', 'replacements', 'links', 'cta', 'image', 'video', 'watermark', 'drip', 'sleep', 'deletion', 'instructions'].includes(key)) {
+            if (['sources', 'targets', 'replacements', 'links', 'signals', 'cta', 'image', 'video', 'watermark', 'drip', 'sleep', 'deletion', 'instructions'].includes(key)) {
                 openModal(key);
                 return;
             }
@@ -4047,20 +4297,42 @@
             const custom = document.getElementById('modal-custom-body');
             custom.innerHTML = `
                 <div class="form-card">
-                    <div class="form-label">1. Channels & Connection</div>
-                    <div class="form-hint" style="margin-bottom:0;">Link your Telegram account in the bot (<code>/start</code> -> Connect Account, QR, or StringSession). Add <b>Sources</b> (watch) and <b>Targets</b> (deliver) by forwarding a message or pasting <code>@username</code> / <code>t.me/c/...</code> link.</div>
+                    <div class="form-label">Step 1: Connect & Pick Your Channels</div>
+                    <div class="form-hint" style="margin-bottom:8px; line-height:1.5;">Open the Telegram bot, tap <b>/start &rarr; Connect Account</b>, and sign in with your phone number or QR code.<br>Then tell the bot which <b>Source Channels</b> to copy from and which <b>Target Channels</b> to post into. (Tip: just forward any message from a channel to the bot!)</div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <button type="button" class="btn-sm-action" onclick="openModal('sources')">Open Sources</button>
+                        <button type="button" class="btn-sm-action" onclick="openModal('targets')">Open Targets</button>
+                    </div>
                 </div>
                 <div class="form-card">
-                    <div class="form-label">2. Single, Multi-Link & Specific Link Rules</div>
-                    <div class="form-hint" style="margin-bottom:0;">• <b>2 Different Links:</b> Open <b>Global Links &amp; Usernames</b> &rarr; add <b>Specific Link Rules</b> (e.g. <code>site1.com</code> &rarr; Link 1, <code>site2.com</code> &rarr; Link 2 or blank to Keep Original).<br>• <b>Changing URLs:</b> Paste 2+ URLs (one per line) in Global Link so 1st link gets line 1 and 2nd gets line 2 (use <code>KEEP</code> to skip a position).</div>
+                    <div class="form-label">Step 2: Swap 1 Link, or 2 Different Links</div>
+                    <div class="form-hint" style="margin-bottom:8px; line-height:1.5;">
+                        &bull; <b>Change every link to 1 link:</b> Open <b>Links &amp; @Usernames</b> and paste 1 link inside Box 2.<br>
+                        &bull; <b>When a post has 2 DIFFERENT links (like Register + Telegram):</b> Add <b>Specific Link Rules</b> in Box 1 — e.g. if old link has <code>site1</code> &rarr; put your 1st link; if old link has <code>site2</code> &rarr; put your 2nd link (or leave blank to keep untouched!).<br>
+                        &bull; <b>Change links by order:</b> Paste 2 links on separate lines in Box 2 — Line 1 replaces the 1st link, Line 2 replaces the 2nd link (type <code>KEEP</code> to skip a link).
+                    </div>
+                    <button type="button" class="btn-sm-action" onclick="openModal('links')">Open Links &amp; Multi-Link Rules</button>
                 </div>
                 <div class="form-card">
-                    <div class="form-label">3. Swaps, Media, CTA & Automation</div>
-                    <div class="form-hint" style="margin-bottom:0;">Use <b>Word Replacements</b>, <b>Photo/Video Swapper</b>, <b>CTA Buttons</b>, <b>Drip Pacer</b> (30s-1h spacing), <b>Sleep Mode</b>, <b>Rolling Auto-Delete</b>, <b>Mirror Delete</b>, <b>Anti-Ban Delay</b>, and <b>Anti-Payment Stripper</b>.</div>
+                    <div class="form-label">Step 3: Edit Words, Photos, Buttons & Speed</div>
+                    <div class="form-hint" style="margin-bottom:8px; line-height:1.5;">
+                        &bull; <b>Word Replacements:</b> Swap brand names or promo codes automatically.<br>
+                        &bull; <b>Photo / Video Swapper:</b> Replace incoming photos or videos with yours.<br>
+                        &bull; <b>Mines Signal Images:</b> Upload multiple winning Mines boards so every Mines signal post automatically gets one of your uploaded photos.<br>
+                        &bull; <b>CTA Buttons:</b> Add clickable buttons under every post.<br>
+                        &bull; <b>Drip Pacer &amp; Sleep Mode:</b> Space posts out cleanly or pause during night hours.<br>
+                        &bull; <b>Auto-Delete &amp; Mirror Delete:</b> Keep only your newest posts, or delete a post if the source deletes it.
+                    </div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <button type="button" class="btn-sm-action" onclick="openModal('signals')">Mines Signal Images</button>
+                        <button type="button" class="btn-sm-action" onclick="openModal('replacements')">Word Swaps</button>
+                        <button type="button" class="btn-sm-action" onclick="openModal('cta')">CTA Buttons</button>
+                        <button type="button" class="btn-sm-action" onclick="openModal('drip')">Drip Pacer</button>
+                    </div>
                 </div>
                 <div class="form-card">
-                    <div class="form-label">4. Direct Bot Commands</div>
-                    <div class="form-hint" style="margin-bottom:0;">Run <code>/links</code>, <code>/words</code>, <code>/sources</code>, <code>/targets</code>, <code>/cta</code>, <code>/image</code>, <code>/video</code>, <code>/drip</code>, <code>/sleep</code>, <code>/deletion</code>, <code>/settings</code>, or <code>/guide</code> directly in the Telegram bot anytime.</div>
+                    <div class="form-label">Step 4: Quick Shortcuts in Telegram Bot</div>
+                    <div class="form-hint" style="margin-bottom:0; line-height:1.5;">Send any of these commands directly inside the Telegram bot to jump straight to that setting: <code>/links</code>, <code>/signals</code>, <code>/words</code>, <code>/sources</code>, <code>/targets</code>, <code>/cta</code>, <code>/image</code>, <code>/video</code>, <code>/drip</code>, <code>/sleep</code>, <code>/deletion</code>, <code>/settings</code>, or <code>/guide</code>.</div>
                 </div>
             `;
         }

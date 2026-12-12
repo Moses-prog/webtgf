@@ -1,5 +1,10 @@
 import os
 import json
+import re
+import time
+import base64
+import threading
+from io import BytesIO
 from supabase import create_client, Client
 from dotenv import load_dotenv
 
@@ -9,6 +14,21 @@ SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY) if SUPABASE_URL and SUPABASE_KEY else None
+
+MAX_SIGNAL_IMAGES = 30
+SIGNAL_IMAGES_DIR = os.path.join("database", "images", "signals")
+_signal_global_lock = threading.Lock()
+_signal_user_locks = {}
+
+
+def _get_signal_lock(chat_id):
+    key = str(chat_id)
+    with _signal_global_lock:
+        lock = _signal_user_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _signal_user_locks[key] = lock
+        return lock
 
 def send_telegram_alert(chat_id, text, button_text="💎 RENEW PRO ACCESS ↗", button_url="https://t.me/apklord55"):
     bot_token = os.getenv("BOT_TOKEN", "").strip()
@@ -49,6 +69,11 @@ def get_user_data(chat_id, force_refresh=False):
         "text_swaps": {},
         "image_swap_url": "",
         "image_swap_path": "",
+        "signal_image_enabled": False,
+        "signal_image_mode": "random",
+        "signal_image_keywords": "",
+        "signal_images": [],
+        "signal_image_index": 0,
         "replace_all_links_with": "",
         "exclude_link_keywords": "",
         "link_rules": [],
@@ -317,6 +342,14 @@ FEATURE_CATALOG = [
         "default_btn": "Open Filters & Switches",
     },
     {
+        "key": "signals",
+        "label": "Mines Signal Multi-Image Replacer",
+        "bot_cmd": "/signals",
+        "default_title": "Mines Signal Multi-Image Pool",
+        "default_msg": "Upload multiple winning Mines board photos. Whenever a Mines signal post arrives, WP Relay automatically replaces its photo with one from your uploaded images!",
+        "default_btn": "Open Mines Signal Images",
+    },
+    {
         "key": "instructions",
         "label": "Comprehensive How-To Guide",
         "bot_cmd": "/guide",
@@ -371,3 +404,174 @@ def save_whats_new(payload):
     except Exception:
         pass
     return normalized
+
+
+def _sanitize_signal_token(value):
+    return re.sub(r'[^a-zA-Z0-9_-]', '', str(value or ''))
+
+
+def get_signal_image_disk_path(chat_id, img_id, ext="jpg"):
+    safe_chat = _sanitize_signal_token(chat_id) or "default"
+    safe_id = _sanitize_signal_token(img_id) or "img"
+    safe_ext = re.sub(r'[^a-zA-Z0-9]', '', str(ext or "jpg").lower()) or "jpg"
+    return os.path.join(SIGNAL_IMAGES_DIR, safe_chat, f"{safe_id}.{safe_ext}")
+
+
+def _optimize_signal_image_bytes(raw_bytes):
+    """Validate and normalize an uploaded Mines signal image into a compact JPEG."""
+    if not raw_bytes:
+        raise ValueError("Empty image upload")
+    from PIL import Image, ImageOps
+    with Image.open(BytesIO(raw_bytes)) as img:
+        img = ImageOps.exif_transpose(img)
+        if img.mode in ("RGBA", "LA", "P"):
+            rgba = img.convert("RGBA")
+            bg = Image.new("RGB", rgba.size, (15, 23, 42))
+            bg.paste(rgba, mask=rgba.split()[-1])
+            rgb = bg
+        else:
+            rgb = img.convert("RGB")
+        rgb.thumbnail((1280, 1280))
+        out = BytesIO()
+        rgb.save(out, format="JPEG", quality=85, optimize=True)
+        return out.getvalue(), "jpg", "image/jpeg"
+
+
+def save_signal_image_bytes(chat_id, img_id, raw_bytes, orig_name=""):
+    """Persist a Mines signal image on local disk and in Supabase platform_state."""
+    opt_bytes, ext, mime = _optimize_signal_image_bytes(raw_bytes)
+    disk_path = get_signal_image_disk_path(chat_id, img_id, ext)
+    os.makedirs(os.path.dirname(disk_path), exist_ok=True)
+    with open(disk_path, "wb") as f:
+        f.write(opt_bytes)
+
+    clean_name = os.path.basename(str(orig_name or f"{img_id}.{ext}")).strip()[:120] or f"{img_id}.{ext}"
+    media_key = f"signal_media:{_sanitize_signal_token(chat_id)}:{_sanitize_signal_token(img_id)}"
+    if supabase:
+        try:
+            supabase.table('platform_state').upsert({
+                'key': media_key,
+                'value': {
+                    'b64': base64.b64encode(opt_bytes).decode('ascii'),
+                    'mime': mime,
+                    'ext': ext,
+                    'name': clean_name,
+                    'updated_at': int(time.time()),
+                }
+            }).execute()
+        except Exception as e:
+            print(f"[SIGNAL IMAGE SUPABASE SAVE ERROR] {e}")
+
+    return {
+        "id": str(img_id),
+        "name": clean_name,
+        "path": disk_path,
+        "url": "",
+        "media_key": media_key,
+        "ext": ext,
+        "size": len(opt_bytes),
+        "created_at": int(time.time()),
+    }
+
+
+def read_signal_image_bytes(chat_id, img_id, ext="jpg"):
+    """Read image bytes from local disk cache or re-hydrate from Supabase platform_state."""
+    disk_path = get_signal_image_disk_path(chat_id, img_id, ext)
+    mime = "image/png" if str(ext).lower() == "png" else "image/jpeg"
+    if os.path.exists(disk_path):
+        try:
+            with open(disk_path, "rb") as f:
+                return f.read(), mime
+        except Exception:
+            pass
+
+    if supabase:
+        media_key = f"signal_media:{_sanitize_signal_token(chat_id)}:{_sanitize_signal_token(img_id)}"
+        try:
+            res = supabase.table('platform_state').select('value').eq('key', media_key).execute()
+            if res.data:
+                val = res.data[0].get('value') or {}
+                b64 = val.get('b64')
+                if b64:
+                    raw = base64.b64decode(b64)
+                    stored_ext = val.get('ext') or ext or "jpg"
+                    stored_mime = val.get('mime') or mime
+                    rehydrate_path = get_signal_image_disk_path(chat_id, img_id, stored_ext)
+                    os.makedirs(os.path.dirname(rehydrate_path), exist_ok=True)
+                    with open(rehydrate_path, "wb") as f:
+                        f.write(raw)
+                    return raw, stored_mime
+        except Exception as e:
+            print(f"[SIGNAL IMAGE HYDRATE ERROR] {e}")
+    return None, None
+
+
+def resolve_signal_image_target(chat_id, item):
+    """Return a Telethon-sendable local file path (hydrating from DB if needed) or HTTP URL."""
+    if not isinstance(item, dict):
+        return None
+    url = str(item.get("url") or "").strip()
+    if url.lower().startswith(("http://", "https://")):
+        return url
+
+    img_id = str(item.get("id") or "").strip()
+    ext = str(item.get("ext") or "jpg").strip() or "jpg"
+    raw_path = str(item.get("path") or "").strip()
+    if raw_path and os.path.exists(raw_path):
+        return raw_path
+
+    if img_id:
+        disk_path = get_signal_image_disk_path(chat_id, img_id, ext)
+        if os.path.exists(disk_path):
+            return disk_path
+        raw_bytes, _ = read_signal_image_bytes(chat_id, img_id, ext)
+        if raw_bytes and os.path.exists(disk_path):
+            return disk_path
+    return None
+
+
+def delete_signal_image_blob(chat_id, item):
+    """Delete a signal image file from local cache and Supabase platform_state."""
+    if not isinstance(item, dict):
+        return
+    img_id = str(item.get("id") or "").strip()
+    ext = str(item.get("ext") or "jpg").strip() or "jpg"
+    paths_to_remove = set()
+    if item.get("path"):
+        paths_to_remove.add(str(item["path"]))
+    if img_id:
+        paths_to_remove.add(get_signal_image_disk_path(chat_id, img_id, ext))
+    for p in paths_to_remove:
+        try:
+            if p and os.path.exists(p):
+                os.remove(p)
+        except Exception:
+            pass
+    if supabase and img_id:
+        media_key = item.get("media_key") or f"signal_media:{_sanitize_signal_token(chat_id)}:{_sanitize_signal_token(img_id)}"
+        try:
+            supabase.table('platform_state').delete().eq('key', media_key).execute()
+        except Exception as e:
+            print(f"[SIGNAL IMAGE SUPABASE DELETE ERROR] {e}")
+
+
+def append_signal_image_records(chat_id, new_items, auto_enable=True):
+    """Thread-safely append signal image records for a tenant (safe for album uploads)."""
+    lock = _get_signal_lock(chat_id)
+    with lock:
+        user_data = get_user_data(chat_id, force_refresh=True)
+        existing = list(user_data.get("signal_images") or [])
+        added = 0
+        overflow = 0
+        for item in (new_items or []):
+            if len(existing) >= MAX_SIGNAL_IMAGES:
+                overflow += 1
+                delete_signal_image_blob(chat_id, item)
+                continue
+            existing.append(item)
+            added += 1
+        user_data["signal_images"] = existing
+        if auto_enable and existing:
+            user_data["signal_image_enabled"] = True
+        save_user_data(chat_id, user_data)
+        return user_data, added, overflow

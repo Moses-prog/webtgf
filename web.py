@@ -1,9 +1,10 @@
 import os
 import json
 import time
+import uuid
 import datetime
 import requests
-from flask import Flask, request, render_template_string, redirect, session, url_for, jsonify
+from flask import Flask, request, render_template_string, redirect, session, url_for, jsonify, Response
 from werkzeug.utils import secure_filename
 from dotenv import load_dotenv, set_key
 load_dotenv()
@@ -192,12 +193,12 @@ HTML_TEMPLATE = """
                 </div>
                 
                 <div class="neumorphic-card p-6 md:p-8">
-                    <h3 class="text-lg font-bold text-purple-600 mb-2"><i class="fa-solid fa-wand-magic-sparkles mr-2"></i> Global Swaps</h3>
+                    <h3 class="text-lg font-bold text-purple-600 mb-2"><i class="fa-solid fa-wand-magic-sparkles mr-2"></i> Links &amp; Usernames (No Tech Skills Needed)</h3>
                     <p class="text-sm text-gray-700 leading-relaxed">
-                        Instead of replacing words one-by-one, use <b>Global Swaps</b> to save time:<br><br>
-                        - If you set a <b>Global Link</b>, the bot replaces remaining links cleanly — or paste <b>2+ links on separate lines</b> to map 1st link &rarr; line 1, 2nd link &rarr; line 2.<br>
-                        - Use <b>Specific Link Rules</b> to match different domains/keywords (e.g. <code>site1.com</code> &rarr; Link 1, <code>site2.com</code> &rarr; Link 2 or Keep Original).<br>
-                        - If you set a <b>Global Username</b>, the bot will automatically change any mention (like <code>@admin</code> or <code>@creator</code>) to your username.
+                        Save time with automatic link and username swapping:<br><br>
+                        - <b>1 link for everything:</b> Paste 1 link in the Default Link box to swap every link in a post.<br>
+                        - <b>2 DIFFERENT links in one post?</b> Add <b>Specific Link Rules</b> below (e.g. if old link contains <code>site1.com</code> &rarr; swap to your 1st link; <code>site2.com</code> &rarr; your 2nd link, or leave empty to keep untouched!). Or put 2 links on separate lines in Default Link (Line 1 replaces 1st link, Line 2 replaces 2nd link).<br>
+                        - <b>@Usernames:</b> Enter your <code>@username</code> to swap every mention (like <code>@admin</code>) to yours.
                     </p>
                 </div>
                 
@@ -434,38 +435,43 @@ HTML_TEMPLATE = """
 
                 <!-- 2. LINKS & MEDIA -->
                 <div class="neumorphic-card p-5 md:p-8">
-                    <h2 class="text-md md:text-lg font-bold text-gray-800 mb-4 border-b border-gray-300/50 pb-2">2. Global Links & Media Swapper</h2>
+                    <h2 class="text-md md:text-lg font-bold text-gray-800 mb-4 border-b border-gray-300/50 pb-2">2. Links, Multiple Links &amp; Media Swapper</h2>
+                    <div class="bg-white/40 border border-indigo-200/70 rounded-xl p-4 mb-5 text-xs text-gray-700 leading-relaxed">
+                        <p class="font-bold text-indigo-700 mb-1">Quick Guide: What if a post has 2 different links?</p>
+                        <p><b>Easiest way:</b> Add <b>Specific Link Rules</b> just below — tell the bot a word/website from each old link and what to change it to (or leave the new link blank to keep it untouched).<br>
+                        <b>Link Order way:</b> Put 2 links on separate lines in <b>Default Link</b> below — Line 1 replaces the 1st link, Line 2 replaces the 2nd link.</p>
+                    </div>
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8">
                         <div>
-                            <label class="block text-sm font-semibold text-gray-700 mb-2">Replace Links (Single, Multi-Line Positional, or Empty):</label>
-                            <p class="text-xs text-gray-500 mb-2">Enter 1 URL to replace all unmatched links, 2+ URLs (one per line) for 1st link, 2nd link, etc. (or write <code>KEEP</code> on a line), or leave blank.</p>
+                            <label class="block text-sm font-semibold text-gray-700 mb-2">Default Link for Other Links (Optional):</label>
+                            <p class="text-xs text-gray-500 mb-2"><b>Leave empty:</b> only Specific Link Rules below change links. <b>Paste 1 link:</b> replaces all other links. <b>Paste 2+ links (one per line):</b> Line 1 changes 1st link, Line 2 changes 2nd link (type <code>KEEP</code> on a line to skip).</p>
                             <textarea name="global_link" rows="3" placeholder="https://my-first-link.com&#10;https://my-second-link.com" class="w-full neumorphic-inset px-4 py-3 rounded-xl outline-none text-gray-700 text-sm">{{ json_data.get('replace_all_links_with', '') }}</textarea>
-                            <label class="block text-xs font-semibold text-gray-600 mt-3 mb-1">Exclude Link Keywords (comma-separated):</label>
+                            <label class="block text-xs font-semibold text-gray-600 mt-3 mb-1">Links to Never Change (Optional, separate with commas):</label>
                             <input type="text" name="exclude_link_keywords" value="{{ json_data.get('exclude_link_keywords', '') }}" placeholder="redbagCode, gift" class="w-full neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm">
                         </div>
                         <div>
-                            <label class="block text-sm font-semibold text-gray-700 mb-2">Replace ALL Usernames With:</label>
-                            <p class="text-xs text-gray-500 mb-2">Instantly changes any @mention to yours.</p>
+                            <label class="block text-sm font-semibold text-gray-700 mb-2">Change All @Usernames To Yours:</label>
+                            <p class="text-xs text-gray-500 mb-2">Automatically swaps every <code>@someone</code> mention to your username.</p>
                             <input type="text" name="global_username" value="{{ json_data.get('replace_all_usernames_with', '') }}" placeholder="@myusername" class="w-full neumorphic-inset px-4 py-3 rounded-xl outline-none text-gray-700 text-sm">
                         </div>
                     </div>
 
                     <div class="mt-6 pt-6 border-t border-gray-300/50">
-                        <label class="block text-sm font-semibold text-gray-700 mb-1">Specific Link Rules (2+ Different Links)</label>
-                        <p class="text-xs text-gray-500 mb-3">Match a link keyword/domain (even <code>t.me/</code>) and map it to its own destination link. Leave "Replace with" empty to keep original untouched.</p>
+                        <label class="block text-sm font-semibold text-gray-700 mb-1">Specific Link Rules (Best for 2+ Different Links)</label>
+                        <p class="text-xs text-gray-500 mb-3">Type a word or website found inside the old link (even <code>t.me/</code>) on the left, and put your new link on the right. Leave the right box blank if you want that old link kept untouched.</p>
                         <div id="link-rules-container" class="space-y-3">
                             {% for lr in json_data.get('link_rules', []) %}
                             <div class="flex flex-col md:flex-row md:items-center space-y-2 md:space-y-0 md:space-x-3 group bg-white/30 p-3 md:p-0 rounded-xl md:bg-transparent">
-                                <input type="text" name="link_match[]" value="{{ lr.get('match', '') }}" class="w-full md:w-2/5 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="When URL contains (e.g. site1.com)">
+                                <input type="text" name="link_match[]" value="{{ lr.get('match', '') }}" class="w-full md:w-2/5 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="Old link contains (e.g. site1.com)">
                                 <i class="fa-solid fa-arrow-right text-gray-400 text-center hidden md:block"></i>
-                                <input type="text" name="link_replace[]" value="{{ lr.get('replace', '') }}" class="w-full md:flex-1 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="Replace with URL (blank = KEEP original)">
+                                <input type="text" name="link_replace[]" value="{{ lr.get('replace', '') }}" class="w-full md:flex-1 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="Your new link (leave blank to KEEP original)">
                                 <button type="button" onclick="this.parentElement.remove()" class="text-red-400 hover:text-red-600 px-2 text-sm self-end md:self-auto">Remove</button>
                             </div>
                             {% endfor %}
                             <div class="flex flex-col md:flex-row md:items-center space-y-2 md:space-y-0 md:space-x-3 group bg-white/30 p-3 md:p-0 rounded-xl md:bg-transparent">
-                                <input type="text" name="link_match[]" class="w-full md:w-2/5 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="When URL contains (e.g. site1.com)">
+                                <input type="text" name="link_match[]" class="w-full md:w-2/5 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="Old link contains (e.g. site1.com)">
                                 <i class="fa-solid fa-arrow-right text-gray-400 text-center hidden md:block"></i>
-                                <input type="text" name="link_replace[]" class="w-full md:flex-1 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="Replace with URL (blank = KEEP original)">
+                                <input type="text" name="link_replace[]" class="w-full md:flex-1 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="Your new link (leave blank to KEEP original)">
                                 <button type="button" onclick="this.parentElement.remove()" class="text-red-400 hover:text-red-600 px-2 text-sm self-end md:self-auto">Remove</button>
                             </div>
                         </div>
@@ -478,9 +484,9 @@ HTML_TEMPLATE = """
                                 const row = document.createElement('div');
                                 row.className = 'flex flex-col md:flex-row md:items-center space-y-2 md:space-y-0 md:space-x-3 group bg-white/30 p-3 md:p-0 rounded-xl md:bg-transparent';
                                 row.innerHTML = `
-                                    <input type="text" name="link_match[]" class="w-full md:w-2/5 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="When URL contains (e.g. site2.com)">
+                                    <input type="text" name="link_match[]" class="w-full md:w-2/5 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="Old link contains (e.g. site2.com)">
                                     <i class="fa-solid fa-arrow-right text-gray-400 text-center hidden md:block"></i>
-                                    <input type="text" name="link_replace[]" class="w-full md:flex-1 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="Replace with URL (blank = KEEP original)">
+                                    <input type="text" name="link_replace[]" class="w-full md:flex-1 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="Your new link (leave blank to KEEP original)">
                                     <button type="button" onclick="this.parentElement.remove()" class="text-red-400 hover:text-red-600 px-2 text-sm self-end md:self-auto">Remove</button>
                                 `;
                                 c.appendChild(row);
@@ -521,6 +527,60 @@ HTML_TEMPLATE = """
                             <label class="flex items-center mt-2 text-sm text-gray-700">
                                 <input type="checkbox" name="remove_video" class="mr-2 rounded"> Check this box to remove custom video.
                             </label>
+                        </div>
+                        {% endif %}
+                    </div>
+
+                    <div class="mt-6 pt-6 border-t border-gray-300/50">
+                        <input type="hidden" name="signal_section_present" value="1">
+                        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-2">
+                            <label class="block text-sm font-bold text-indigo-700"><i class="fa-solid fa-images mr-1"></i> Mines Signal Multi-Image Pool</label>
+                            <label class="inline-flex items-center text-xs font-semibold text-gray-700 cursor-pointer">
+                                <input type="checkbox" name="signal_image_enabled" class="mr-2 rounded" {% if json_data.get('signal_image_enabled') %}checked{% endif %}>
+                                Active on Mines Signals
+                            </label>
+                        </div>
+                        <p class="text-xs text-gray-500 mb-3">Upload multiple Mines grid photos here (up to 30). When a post like <code>10TH SIGNAL ON MINES CASINO</code> / <code>Set Mines</code> / <code>3 Traps</code> arrives, the bot automatically replaces its image with one of yours — leaving normal posts untouched.</p>
+
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-3">
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-600 mb-1">Upload Multiple Images (Select 1 or Many):</label>
+                                <input type="file" name="signal_images_upload[]" multiple accept="image/*" class="w-full text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-white file:text-gray-700 hover:file:bg-gray-100 cursor-pointer neumorphic-inset p-2 rounded-xl">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-600 mb-1">Or Add Image URLs (one per line):</label>
+                                <textarea name="signal_images_urls" rows="2" placeholder="https://example.com/win1.jpg&#10;https://example.com/win2.jpg" class="w-full neumorphic-inset px-4 py-2 rounded-xl outline-none text-gray-700 text-sm"></textarea>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-3">
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-600 mb-1">How Images Are Picked:</label>
+                                <select name="signal_image_mode" class="w-full neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm">
+                                    <option value="random" {% if json_data.get('signal_image_mode', 'random') != 'sequence' %}selected{% endif %}>Smart Shuffle (No back-to-back repeat)</option>
+                                    <option value="sequence" {% if json_data.get('signal_image_mode') == 'sequence' %}selected{% endif %}>In Order (1 &rarr; 2 &rarr; 3 &rarr; repeat)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-600 mb-1">Extra Trigger Words (Optional, comma-separated):</label>
+                                <input type="text" name="signal_image_keywords" value="{{ json_data.get('signal_image_keywords', '') }}" placeholder="Leave blank for automatic Mines detection" class="w-full neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm">
+                            </div>
+                        </div>
+
+                        {% if signal_image_previews %}
+                        <div class="mt-3">
+                            <p class="text-xs font-semibold text-gray-600 mb-2">Uploaded Signal Images ({{ signal_image_previews|length }}):</p>
+                            <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
+                                {% for simg in signal_image_previews %}
+                                <div class="bg-white/60 rounded-xl p-2 border border-gray-200 flex flex-col items-center">
+                                    <img src="{{ simg.preview_url }}" alt="{{ simg.name }}" class="w-full h-20 object-cover rounded-lg mb-1.5">
+                                    <span class="text-[10px] text-gray-600 truncate w-full text-center">{{ simg.name }}</span>
+                                    <label class="inline-flex items-center mt-1 text-[10px] text-red-600 font-semibold cursor-pointer">
+                                        <input type="checkbox" name="delete_signal_ids[]" value="{{ simg.id }}" class="mr-1"> Remove
+                                    </label>
+                                </div>
+                                {% endfor %}
+                            </div>
                         </div>
                         {% endif %}
                     </div>
@@ -917,6 +977,7 @@ def index():
     }
     
     json_data = user_data
+    signal_image_previews = format_signal_images_for_api(chat_id, user_data.get('signal_images', [])) if chat_id else []
     
     tenants = []
     stats = {"total": 0, "today": 0}
@@ -927,7 +988,7 @@ def index():
         if stats.get("date") != str(datetime.date.today()):
             stats["today"] = 0
                 
-    return render_template_string(HTML_TEMPLATE, env_data=env_data, json_data=json_data, tab=tab, is_online=is_online, tenants=tenants, stats=stats)
+    return render_template_string(HTML_TEMPLATE, env_data=env_data, json_data=json_data, signal_image_previews=signal_image_previews, tab=tab, is_online=is_online, tenants=tenants, stats=stats)
 
 @app.route('/login', methods=['POST'])
 def login():
@@ -1052,7 +1113,30 @@ def update_tenant():
         if lm_clean:
             link_rules.append({"match": lm_clean, "replace": lr.strip()})
     user_data["link_rules"] = link_rules
-    
+
+    if request.form.get('signal_section_present') == '1':
+        from database_manager import MAX_SIGNAL_IMAGES, delete_signal_image_blob
+        user_data['signal_image_enabled'] = ('signal_image_enabled' in request.form)
+        mode_val = request.form.get('signal_image_mode', 'random').strip().lower()
+        user_data['signal_image_mode'] = mode_val if mode_val in ('random', 'sequence') else 'random'
+        user_data['signal_image_keywords'] = request.form.get('signal_image_keywords', '').strip()[:400]
+
+        delete_ids = {str(x).strip() for x in request.form.getlist('delete_signal_ids[]') if str(x).strip()}
+        kept_imgs = []
+        for item in (user_data.get('signal_images') or []):
+            if str(item.get('id') or '') in delete_ids:
+                delete_signal_image_blob(chat_id, item)
+            else:
+                kept_imgs.append(item)
+
+        uploaded_recs, _ = _process_signal_file_uploads(chat_id, request.files.getlist('signal_images_upload[]'), max(0, MAX_SIGNAL_IMAGES - len(kept_imgs)))
+        kept_imgs.extend(uploaded_recs)
+        url_recs = _build_signal_url_records(request.form.get('signal_images_urls', ''), max(0, MAX_SIGNAL_IMAGES - len(kept_imgs)))
+        kept_imgs.extend(url_recs)
+        user_data['signal_images'] = kept_imgs
+        if (uploaded_recs or url_recs) and kept_imgs:
+            user_data['signal_image_enabled'] = True
+
     save_user_data(chat_id, user_data)
         
     return redirect(url_for('index', tab='dashboard'))
@@ -1126,6 +1210,97 @@ def verify_studio_token(token):
     except:
         pass
     return None
+
+
+def make_signal_image_sig(user_id, img_id):
+    secret = (app.secret_key or "super_secret_key_for_session").encode('utf-8')
+    return hmac.new(secret, f"sigimg:{user_id}:{img_id}".encode('utf-8'), hashlib.sha256).hexdigest()[:24]
+
+
+def verify_signal_image_sig(user_id, img_id, sig):
+    if not sig:
+        return False
+    return hmac.compare_digest(str(sig), make_signal_image_sig(user_id, img_id))
+
+
+def format_signal_images_for_api(user_id, images):
+    formatted = []
+    for idx, item in enumerate(images or []):
+        if not isinstance(item, dict):
+            continue
+        img_id = str(item.get("id") or f"img_{idx}")
+        ext_url = str(item.get("url") or "").strip()
+        if ext_url.lower().startswith(("http://", "https://")):
+            preview = ext_url
+            is_url = True
+        else:
+            sig = make_signal_image_sig(user_id, img_id)
+            preview = f"/api/signal_image/{user_id}/{img_id}?sig={sig}"
+            is_url = False
+        formatted.append({
+            "id": img_id,
+            "name": item.get("name") or (ext_url.split("/")[-1] if is_url else f"{img_id}.jpg"),
+            "preview_url": preview,
+            "url": ext_url if is_url else "",
+            "is_url": is_url,
+            "size": item.get("size", 0),
+        })
+    return formatted
+
+
+def _process_signal_file_uploads(user_id, files_list, remaining_slots=30):
+    from database_manager import save_signal_image_bytes
+    saved = []
+    errors = []
+    max_file_bytes = 10 * 1024 * 1024
+    for f in (files_list or []):
+        fname = str(getattr(f, 'filename', '') or '').strip()
+        if not fname:
+            continue
+        if len(saved) >= remaining_slots:
+            errors.append(f"Skipped {fname}: pool limit reached (max 30 images).")
+            continue
+        raw = f.read()
+        if not raw:
+            errors.append(f"{fname} was empty.")
+            continue
+        if len(raw) > max_file_bytes:
+            errors.append(f"{fname} is larger than 10MB.")
+            continue
+        img_id = f"sig_{uuid.uuid4().hex[:12]}"
+        try:
+            rec = save_signal_image_bytes(user_id, img_id, raw, orig_name=secure_filename(fname) or fname)
+            saved.append(rec)
+        except Exception:
+            errors.append(f"{fname} is not a valid image file.")
+    return saved, errors
+
+
+def _build_signal_url_records(raw_urls, remaining_slots=30):
+    import re
+    recs = []
+    if not raw_urls:
+        return recs
+    items = raw_urls if isinstance(raw_urls, list) else re.split(r'[\r\n\s]+', str(raw_urls))
+    for u in items:
+        clean = str(u or '').strip()
+        if not clean or not clean.lower().startswith(('http://', 'https://')):
+            continue
+        if len(recs) >= remaining_slots:
+            break
+        img_id = f"sig_{uuid.uuid4().hex[:12]}"
+        name = clean.split('?')[0].rstrip('/').split('/')[-1] or f"{img_id}.jpg"
+        recs.append({
+            "id": img_id,
+            "name": name[:120],
+            "path": "",
+            "url": clean,
+            "media_key": "",
+            "ext": "jpg",
+            "size": 0,
+            "created_at": int(time.time()),
+        })
+    return recs
 
 def get_authenticated_user():
     # 1. Telegram Init Data (Header or query/body param)
@@ -2529,6 +2704,10 @@ def api_user_status():
         "replace_all_usernames_with": user_data.get('replace_all_usernames_with', ''),
         "image_override_enabled": user_data.get('image_override_enabled', True),
         "image_swap_url": user_data.get('image_swap_url', ''),
+        "signal_image_enabled": bool(user_data.get('signal_image_enabled', False)),
+        "signal_image_mode": user_data.get('signal_image_mode', 'random'),
+        "signal_image_keywords": user_data.get('signal_image_keywords', ''),
+        "signal_images": format_signal_images_for_api(user_id, user_data.get('signal_images', [])),
         "video_override_enabled": user_data.get('video_override_enabled', True),
         "video_swap_url": user_data.get('video_swap_url', ''),
         "ai_watermark_mode": user_data.get('ai_watermark_mode', 'off'),
@@ -2781,6 +2960,132 @@ def api_save_media_url():
         user_data['video_swap_path'] = ''
     save_user_data(user_id, user_data)
     return jsonify({"success": True})
+
+
+@app.route('/api/signal_image/<target_user_id>/<img_id>', methods=['GET'])
+def api_serve_signal_image(target_user_id, img_id):
+    sig = request.args.get('sig', '')
+    auth_user = get_authenticated_user()
+    admin_id = str(os.getenv("ADMIN_ID", "5628105961"))
+    authorized = verify_signal_image_sig(target_user_id, img_id, sig) or (
+        auth_user and (auth_user == str(target_user_id) or auth_user == admin_id)
+    )
+    if not authorized:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    from database_manager import get_user_data, read_signal_image_bytes
+    user_data = get_user_data(target_user_id) or {}
+    ext = "jpg"
+    for item in (user_data.get('signal_images') or []):
+        if str(item.get('id') or '') == str(img_id):
+            ext = item.get('ext') or "jpg"
+            break
+    raw_bytes, mime = read_signal_image_bytes(target_user_id, img_id, ext)
+    if not raw_bytes:
+        return jsonify({"error": "Image not found"}), 404
+    return Response(raw_bytes, mimetype=mime or "image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@app.route('/api/upload_signal_images', methods=['POST'])
+def api_upload_signal_images():
+    requested_user = request.form.get('user_id') or request.args.get('user_id')
+    user_id, err = check_permission(requested_user)
+    if err:
+        return err
+
+    from database_manager import MAX_SIGNAL_IMAGES, get_user_data, append_signal_image_records
+    files = request.files.getlist('images') or request.files.getlist('images[]')
+    cur_data = get_user_data(user_id, force_refresh=True) or {}
+    remaining = max(0, MAX_SIGNAL_IMAGES - len(cur_data.get('signal_images') or []))
+
+    new_records, file_errors = _process_signal_file_uploads(user_id, files, remaining_slots=remaining)
+    raw_urls = request.form.get('urls', '').strip()
+    if raw_urls and (remaining - len(new_records)) > 0:
+        new_records.extend(_build_signal_url_records(raw_urls, remaining_slots=(remaining - len(new_records))))
+
+    if not new_records:
+        msg = file_errors[0] if file_errors else "Select one or more valid image files (JPG, PNG, WEBP)."
+        return jsonify({"error": msg, "errors": file_errors}), 400
+
+    updated, added, overflow = append_signal_image_records(user_id, new_records, auto_enable=True)
+    return jsonify({
+        "success": True,
+        "added": added,
+        "overflow": overflow,
+        "errors": file_errors,
+        "signal_image_enabled": bool(updated.get('signal_image_enabled', True)),
+        "signal_images": format_signal_images_for_api(user_id, updated.get('signal_images', [])),
+    })
+
+
+@app.route('/api/manage_signal_images', methods=['POST'])
+def api_manage_signal_images():
+    data = request.get_json(silent=True) or {}
+    requested_user = data.get('user_id')
+    user_id, err = check_permission(requested_user)
+    if err:
+        return err
+
+    action = str(data.get('action') or 'save_settings').strip().lower()
+    from database_manager import (
+        MAX_SIGNAL_IMAGES,
+        get_user_data,
+        save_user_data,
+        delete_signal_image_blob,
+        append_signal_image_records,
+    )
+
+    if action == 'add_urls':
+        cur = get_user_data(user_id, force_refresh=True) or {}
+        remaining = max(0, MAX_SIGNAL_IMAGES - len(cur.get('signal_images') or []))
+        recs = _build_signal_url_records(data.get('urls', ''), remaining_slots=remaining)
+        if not recs:
+            return jsonify({"error": "Enter at least one valid http:// or https:// image link."}), 400
+        updated, added, overflow = append_signal_image_records(user_id, recs, auto_enable=True)
+        return jsonify({
+            "success": True,
+            "added": added,
+            "overflow": overflow,
+            "signal_image_enabled": bool(updated.get('signal_image_enabled', True)),
+            "signal_images": format_signal_images_for_api(user_id, updated.get('signal_images', [])),
+        })
+
+    user_data = get_user_data(user_id, force_refresh=True) or {}
+    if action == 'delete':
+        img_id = str(data.get('image_id') or '').strip()
+        kept = []
+        for item in (user_data.get('signal_images') or []):
+            if str(item.get('id') or '') == img_id:
+                delete_signal_image_blob(user_id, item)
+            else:
+                kept.append(item)
+        user_data['signal_images'] = kept
+        save_user_data(user_id, user_data)
+    elif action == 'clear':
+        for item in (user_data.get('signal_images') or []):
+            delete_signal_image_blob(user_id, item)
+        user_data['signal_images'] = []
+        user_data['signal_image_enabled'] = False
+        save_user_data(user_id, user_data)
+    elif action == 'save_settings':
+        if 'enabled' in data:
+            user_data['signal_image_enabled'] = bool(data.get('enabled'))
+        mode = str(data.get('mode') or user_data.get('signal_image_mode', 'random')).strip().lower()
+        user_data['signal_image_mode'] = mode if mode in ('random', 'sequence') else 'random'
+        if 'keywords' in data:
+            user_data['signal_image_keywords'] = str(data.get('keywords') or '').strip()[:400]
+        save_user_data(user_id, user_data)
+    else:
+        return jsonify({"error": "Unknown action"}), 400
+
+    return jsonify({
+        "success": True,
+        "signal_image_enabled": bool(user_data.get('signal_image_enabled', False)),
+        "signal_image_mode": user_data.get('signal_image_mode', 'random'),
+        "signal_image_keywords": user_data.get('signal_image_keywords', ''),
+        "signal_images": format_signal_images_for_api(user_id, user_data.get('signal_images', [])),
+    })
+
 
 @app.route('/api/save_watermark', methods=['POST'])
 def api_save_watermark():

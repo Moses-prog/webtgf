@@ -498,6 +498,119 @@ async def resolve_target_entity(client, target_raw):
         return target_clean
 
 
+_signal_picker_state = {}
+
+
+def _normalize_signal_text(text):
+    if not text:
+        return ""
+    return re.sub(r'\s+', ' ', str(text).replace('\xa0', ' ')).strip().lower()
+
+
+def is_mines_signal_post(raw_text, modified_text="", user_data=None):
+    """Detect Mines signal posts automatically (or via optional custom keywords)."""
+    candidates = [
+        _normalize_signal_text(raw_text),
+        _normalize_signal_text(modified_text),
+    ]
+    combined = " \n ".join(c for c in candidates if c)
+    if not combined:
+        return False
+
+    if isinstance(user_data, dict):
+        custom_kw = str(user_data.get("signal_image_keywords") or "").strip()
+        if custom_kw:
+            for raw_part in re.split(r'[\r\n,]+', custom_kw):
+                kw = _normalize_signal_text(raw_part)
+                if kw and kw in combined:
+                    return True
+
+    for norm in candidates:
+        if not norm:
+            continue
+        if re.search(r'\bsignal\s+(?:on\s+)?mines\b', norm):
+            return True
+        if re.search(r'\bmines\s+signal\b', norm):
+            return True
+        has_mines_word = bool(re.search(r'\bmines\b', norm))
+        has_set_mines = bool(re.search(r'\bset\s+mines\b', norm))
+        has_trap_or_boxes = bool(
+            re.search(r'\b(?:\d+\s*)?traps?\b', norm)
+            or 'marked box' in norm
+            or 'play time' in norm
+            or 'take winnings' in norm
+        )
+        if has_set_mines and (has_trap_or_boxes or 'signal' in norm):
+            return True
+        if has_mines_word and ('signal' in norm or re.search(r'\b\d+\s*traps?\b', norm)) and (
+            'play time' in norm or 'marked box' in norm or 'take winnings' in norm or has_set_mines
+        ):
+            return True
+    return False
+
+
+def select_signal_image_for_post(chat_id, user_data):
+    """Select an image from the tenant's Mines signal image pool (non-repeating by default)."""
+    from database_manager import resolve_signal_image_target
+    if not isinstance(user_data, dict) or not user_data.get("signal_image_enabled", False):
+        return None
+    raw_images = user_data.get("signal_images") or []
+    if not isinstance(raw_images, list) or not raw_images:
+        return None
+
+    candidates = []
+    for item in raw_images:
+        target = resolve_signal_image_target(chat_id, item)
+        if target:
+            candidates.append((str(item.get("id") or target), target))
+    if not candidates:
+        return None
+
+    mode = str(user_data.get("signal_image_mode") or "random").strip().lower()
+    key = str(chat_id)
+    state = _signal_picker_state.setdefault(
+        key,
+        {"idx": int(user_data.get("signal_image_index", 0) or 0), "last_id": None}
+    )
+
+    if len(candidates) == 1:
+        chosen_id, chosen_target = candidates[0]
+        state["last_id"] = chosen_id
+        state["idx"] = 0
+        return chosen_target
+
+    if mode == "sequence":
+        idx = state["idx"] % len(candidates)
+        chosen_id, chosen_target = candidates[idx]
+        state["idx"] = (idx + 1) % len(candidates)
+        state["last_id"] = chosen_id
+        return chosen_target
+
+    pool = [c[0] for c in candidates]
+    target_map = {c[0]: c[1] for c in candidates}
+    valid_ids = set(target_map.keys())
+
+    known_ids = state.setdefault("known_ids", set())
+    bag = [cid for cid in state.get("bag", []) if cid in valid_ids]
+    new_ids = [cid for cid in pool if cid not in known_ids]
+    if bag and new_ids:
+        for nid in new_ids:
+            bag.insert(random.randint(0, len(bag)), nid)
+
+    if not bag:
+        bag = list(pool)
+        random.shuffle(bag)
+        if len(bag) >= 2 and bag[0] == state.get("last_id"):
+            swap_idx = random.randrange(1, len(bag))
+            bag[0], bag[swap_idx] = bag[swap_idx], bag[0]
+
+    chosen_id = bag.pop(0)
+    state["bag"] = bag
+    state["known_ids"] = valid_ids
+    state["last_id"] = chosen_id
+    return target_map[chosen_id]
+
+
 async def execute_forward(message, chat_id, user_data):
     async with forward_semaphore:
         try:
@@ -531,7 +644,8 @@ async def _do_execute_forward(message, chat_id, user_data):
         print(f"[Tenant {chat_id}] Message is a voice note or audio file. Skipping due to settings.")
         return
     
-    modified_text = apply_rules(getattr(msg, 'text', '') or '', user_data)
+    raw_msg_text = getattr(msg, 'text', '') or ''
+    modified_text = apply_rules(raw_msg_text, user_data)
     media_to_send = getattr(msg, 'media', None)
     
     client = active_clients.get(chat_id)
@@ -539,12 +653,29 @@ async def _do_execute_forward(message, chat_id, user_data):
         print(f"[Tenant {chat_id}] Cannot forward: client not in active_clients.")
         return
 
-    if media_to_send:
-        from telethon.tl.types import MessageMediaPhoto
-        from telethon.tl.types import MessageMediaDocument
-        is_photo = isinstance(media_to_send, MessageMediaPhoto)
-        is_video = getattr(message, 'video', None) is not None
+    from telethon.tl.types import MessageMediaPhoto, MessageMediaDocument, MessageMediaWebPage
+    is_photo = isinstance(media_to_send, MessageMediaPhoto)
+    doc = getattr(msg, 'document', None) or (getattr(media_to_send, 'document', None) if isinstance(media_to_send, MessageMediaDocument) else None)
+    doc_mime = str(getattr(doc, 'mime_type', '') or '').lower() if doc else ''
+    is_video = getattr(message, 'video', None) is not None or (bool(doc) and doc_mime.startswith('video/'))
 
+    signal_image_applied = False
+    if not is_video and is_mines_signal_post(raw_msg_text, modified_text, user_data):
+        selected_signal_media = select_signal_image_for_post(chat_id, user_data)
+        if selected_signal_media:
+            signal_image_applied = True
+            is_photo = True
+            if not str(selected_signal_media).lower().startswith(("http://", "https://")) and os.path.exists(selected_signal_media):
+                cache_key = f"{chat_id}_image_{selected_signal_media}"
+                if cache_key in media_cache_memory:
+                    media_to_send = media_cache_memory[cache_key]
+                else:
+                    media_to_send = selected_signal_media
+            else:
+                media_to_send = selected_signal_media
+            print(f"[Tenant {chat_id}] Mines signal detected — replacing media with pool image: {selected_signal_media}")
+
+    if not signal_image_applied and media_to_send:
         if is_photo:
             is_enabled = user_data.get("image_override_enabled", True)
             if is_enabled and (user_data.get("image_swap_path", "").strip() or user_data.get("image_swap_url", "").strip()):
@@ -650,7 +781,7 @@ async def _do_execute_forward(message, chat_id, user_data):
             try:
                 sent = None
                 if media_to_send and not isinstance(media_to_send, MessageMediaWebPage):
-                    if media_to_send == getattr(msg, 'media', None):
+                    if not signal_image_applied and media_to_send == getattr(msg, 'media', None):
                         if downloaded_restricted_media:
                             sent = await client.send_file(t, downloaded_restricted_media, caption=modified_text)
                         else:
