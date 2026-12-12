@@ -136,46 +136,123 @@ def is_in_sleep_mode(user_data):
     else:
         return current_time >= start or current_time <= end
 
+def _split_url_trailing(url_str):
+    """Separate trailing sentence/Markdown closing chars like ), ., ! from a matched URL."""
+    trail = ""
+    core = url_str
+    while core:
+        ch = core[-1]
+        if ch in ".,;!?'\"]":
+            trail = ch + trail
+            core = core[:-1]
+        elif ch == ")" and core.count(")") > core.count("("):
+            trail = ch + trail
+            core = core[:-1]
+        else:
+            break
+    return core, trail
+
+
+def _format_link_replacement(original_core, replacement_url):
+    """Apply http-prefix parity unless explicit scheme parity is already matched."""
+    rep = replacement_url.strip()
+    if not original_core.lower().startswith("http"):
+        return re.sub(r"^https?://", "", rep, flags=re.IGNORECASE)
+    return rep
+
+
+def _parse_multi_link_targets(raw_global):
+    """Split multi-link Global Link input (newline or '|' separated) into ordered targets."""
+    if not raw_global:
+        return []
+    return [part.strip() for part in re.split(r"[\r\n|]+", str(raw_global)) if part.strip()]
+
+
 def apply_rules(text, user_data):
-    import re
     if not text:
         return text
-    
-    # 1. Text Swaps
-    swaps = user_data.get("text_swaps", {})
+
+    protected_tokens = []
+
+    def _shield(value):
+        token = f"\x00WPPROTECT_{len(protected_tokens)}\x00"
+        protected_tokens.append(value)
+        return token
+
+    # 1. Text Swaps (shield substituted URLs/@handles so Global Link doesn't overwrite them)
+    swaps = user_data.get("text_swaps", {}) or {}
     for old_w, new_w in swaps.items():
         if old_w and new_w:
-            text = re.sub(re.escape(old_w), new_w, text, flags=re.IGNORECASE)
-            
-    # 2. Replace Links
-    link_replacement = user_data.get("replace_all_links_with", "").strip()
-    if link_replacement:
-        # Match http/https, www, domain.com/path, and common domains without protocol
-        url_pattern = r'(?i)(?:https?://|www\.)(?!(?:t\.me|telegram\.me))[^\s]+|\b(?!(?:t\.me|telegram\.me))[a-zA-Z0-9.-]+\.(?:com|net|org|io|co|me|gl|ly|tv|ai|app|dev|link|click|site|xyz|bet|casino|game|vip|pro|top|club|online)(?:/[^\s]*)?\b|\b(?:youtube\.com|youtu\.be|instagram\.com|twitter\.com|x\.com|facebook\.com|tiktok\.com|bit\.ly)[^\s]*'
-        
+            if re.search(r"(?i)(?:https?://|www\.|t\.me/|telegram\.me/|@|\.[a-z]{2,6}\b)", str(new_w)):
+                text = re.sub(re.escape(old_w), lambda _m, rep=new_w: _shield(rep), text, flags=re.IGNORECASE)
+            else:
+                text = re.sub(re.escape(old_w), new_w, text, flags=re.IGNORECASE)
+
+    # 1.5 Specific Per-Link Rules (match URL domain/keyword -> specific URL or KEEP original)
+    raw_rules = user_data.get("link_rules", []) or []
+    link_rules = []
+    if isinstance(raw_rules, list):
+        for r in raw_rules:
+            if isinstance(r, dict):
+                m_kw = str(r.get("match", "") or "").strip()
+                rep_url = str(r.get("replace", "") or "").strip()
+                if m_kw:
+                    link_rules.append((m_kw.lower(), rep_url))
+
+    if link_rules:
+        any_url_pattern = (
+            r'(?i)(?:https?://|www\.)[^\s]+'
+            r'|\b(?:t\.me|telegram\.me)/[^\s]+'
+            r'|\b[a-zA-Z0-9.-]+\.(?:com|net|org|io|co|me|gl|ly|tv|ai|app|dev|link|click|site|xyz|bet|casino|game|vip|pro|top|club|online)\b(?:/[^\s]*)?'
+            r'|\b(?:youtube\.com|youtu\.be|instagram\.com|twitter\.com|x\.com|facebook\.com|tiktok\.com|bit\.ly)\b[^\s]*'
+        )
+
+        def specific_link_replacer(match):
+            raw_match = match.group(0)
+            core, trail = _split_url_trailing(raw_match)
+            core_lower = core.lower()
+            for m_kw, rep_url in link_rules:
+                if m_kw in core_lower:
+                    if not rep_url or rep_url.upper() == "KEEP":
+                        return _shield(raw_match)
+                    return _shield(_format_link_replacement(core, rep_url) + trail)
+            return raw_match
+
+        text = re.sub(any_url_pattern, specific_link_replacer, text)
+
+    # 2. Replace Links (Single Global Link OR Positional Multi-Link Slots via newline / '|')
+    fallback_links = _parse_multi_link_targets(user_data.get("replace_all_links_with", ""))
+    if fallback_links:
+        # Match http/https, www, domain.com/path, and common domains without protocol (excluding t.me)
+        url_pattern = r'(?i)(?:https?://|www\.)(?!(?:t\.me|telegram\.me))[^\s]+|\b(?!(?:t\.me|telegram\.me))[a-zA-Z0-9.-]+\.(?:com|net|org|io|co|me|gl|ly|tv|ai|app|dev|link|click|site|xyz|bet|casino|game|vip|pro|top|club|online)\b(?:/[^\s]*)?|\b(?:youtube\.com|youtu\.be|instagram\.com|twitter\.com|x\.com|facebook\.com|tiktok\.com|bit\.ly)\b[^\s]*'
         exclude_keywords = [k.strip().lower() for k in user_data.get("exclude_link_keywords", "").split(",") if k.strip()]
-        
+        slot_index = [0]
+
         def link_replacer(match):
             matched_str = match.group(0)
-            
-            # Check exclusions
-            matched_lower = matched_str.lower()
+            core, trail = _split_url_trailing(matched_str)
+            core_lower = core.lower()
+
             for ex in exclude_keywords:
-                if ex in matched_lower:
+                if ex in core_lower:
                     return matched_str
-                    
-            # If the original link did NOT have http/https, we remove it from the replacement link too!
-            if not matched_str.lower().startswith('http'):
-                return re.sub(r'^https?://', '', link_replacement, flags=re.IGNORECASE)
-            return link_replacement
-            
+
+            idx = min(slot_index[0], len(fallback_links) - 1)
+            slot_index[0] += 1
+            chosen = fallback_links[idx]
+
+            if chosen.upper() == "KEEP":
+                return matched_str
+
+            return _shield(_format_link_replacement(core, chosen) + trail)
+
         text = re.sub(url_pattern, link_replacer, text)
 
     # 3. Replace Usernames AND Telegram DM/Group Links
     user_replacement = user_data.get("replace_all_usernames_with", "").strip()
     if user_replacement:
-        username_pattern = r'(?i)(?:https?://)?(?:t\.me/|telegram\.me/|@)[\w_]+'
-        
+        username_pattern = r'(?i)(?:https?://)?(?:t\.me/|telegram\.me/|@)[\w_+]+'
+
         def username_replacer(match):
             matched = match.group(0)
             if 't.me' in matched.lower() or 'telegram.me' in matched.lower():
@@ -183,8 +260,12 @@ def apply_rules(text, user_data):
                     return f't.me/{user_replacement[1:]}'
                 return user_replacement
             return user_replacement
-            
+
         text = re.sub(username_pattern, username_replacer, text)
+
+    # Restore shielded custom replacements & kept links
+    for idx, original_val in enumerate(protected_tokens):
+        text = text.replace(f"\x00WPPROTECT_{idx}\x00", original_val)
     # 4. Strip Account/Payment Details (Crypto & Banks)
     if user_data.get("strip_payment_details", False):
         # ETH/BSC

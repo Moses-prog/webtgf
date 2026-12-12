@@ -50,6 +50,8 @@ def get_user_data(chat_id, force_refresh=False):
         "image_swap_url": "",
         "image_swap_path": "",
         "replace_all_links_with": "",
+        "exclude_link_keywords": "",
+        "link_rules": [],
         "replace_all_usernames_with": "",
         "is_active": True
     }
@@ -223,3 +225,149 @@ def cleanup_message_map():
         supabase.table("message_map").delete().lt("created_at", thirty_days_ago).execute()
     except:
         pass
+
+
+FEATURE_CATALOG = [
+    {
+        "key": "links",
+        "label": "Multi-Link & Specific Link Rules",
+        "bot_cmd": "/links",
+        "default_title": "Smart Multi-Link & Specific Link Rules",
+        "default_msg": "Posts with 2+ different links can now keep separate destinations! Map each domain/keyword to its own link (or KEEP original), or paste multiple lines in Global Link.",
+        "default_btn": "Open Link Rules",
+    },
+    {
+        "key": "replacements",
+        "label": "Word Replacements (Text Swapper)",
+        "bot_cmd": "/words",
+        "default_title": "Word Replacements Upgrade",
+        "default_msg": "Automatically find and swap brand names, phrases, or specific URLs before messages land in your target channels.",
+        "default_btn": "Open Word Swapper",
+    },
+    {
+        "key": "sources",
+        "label": "Source Channels Manager",
+        "bot_cmd": "/sources",
+        "default_title": "Manage Source Channels",
+        "default_msg": "Forward a post, paste a t.me/c/ link, or add @usernames to monitor more channels automatically.",
+        "default_btn": "Open Sources",
+    },
+    {
+        "key": "targets",
+        "label": "Target Channels Manager",
+        "bot_cmd": "/targets",
+        "default_title": "Manage Target Channels",
+        "default_msg": "Add multiple destination channels or groups where your edited posts are delivered seamlessly.",
+        "default_btn": "Open Targets",
+    },
+    {
+        "key": "cta",
+        "label": "CTA Action Buttons [PRO]",
+        "bot_cmd": "/cta",
+        "default_title": "Clickable CTA Action Buttons",
+        "default_msg": "Attach clean custom link buttons automatically to the bottom of every forwarded post.",
+        "default_btn": "Open CTA Buttons",
+    },
+    {
+        "key": "image",
+        "label": "Photo Banner Override [PRO]",
+        "bot_cmd": "/image",
+        "default_title": "Custom Photo Banner Override",
+        "default_msg": "Swap incoming channel photos with your own promotional banner or watermark branding automatically.",
+        "default_btn": "Open Photo Override",
+    },
+    {
+        "key": "video",
+        "label": "Video Swapper [PRO]",
+        "bot_cmd": "/video",
+        "default_title": "Custom Video Swapper [PRO]",
+        "default_msg": "Override incoming video clips with your custom promotional video URL or file.",
+        "default_btn": "Open Video Swapper",
+    },
+    {
+        "key": "drip",
+        "label": "Drip Posting Pacer [PRO]",
+        "bot_cmd": "/drip",
+        "default_title": "Automated Drip Posting Pacer",
+        "default_msg": "Space out forwarded messages cleanly by 30s to 1h intervals to protect engagement and prevent spam.",
+        "default_btn": "Open Drip Posting",
+    },
+    {
+        "key": "sleep",
+        "label": "Sleep Mode Quiet Window [PRO]",
+        "bot_cmd": "/sleep",
+        "default_title": "Sleep Mode Quiet Window",
+        "default_msg": "Pause forwarding automatically during quiet night hours and deliver held posts when your window wakes up.",
+        "default_btn": "Open Sleep Mode",
+    },
+    {
+        "key": "deletion",
+        "label": "Deletion Suite & Auto-Delete [PRO]",
+        "bot_cmd": "/deletion",
+        "default_title": "Mirror Delete & Rolling Auto-Delete",
+        "default_msg": "Mirror source deletions automatically, keep only the newest N posts with Rolling Auto-Delete, or run PIN-protected wipes.",
+        "default_btn": "Open Deletion Suite",
+    },
+    {
+        "key": "settings",
+        "label": "Anti-Ban Delay, Anti-Payment & Voice Filter",
+        "bot_cmd": "/settings",
+        "default_title": "Safety Filters & Anti-Ban Switches",
+        "default_msg": "Enable Smart Delay, automatic Crypto/Bank Payment Stripper, and Audio/Voice Note filtering.",
+        "default_btn": "Open Filters & Switches",
+    },
+    {
+        "key": "instructions",
+        "label": "Comprehensive How-To Guide",
+        "bot_cmd": "/guide",
+        "default_title": "Updated Step-by-Step Guide",
+        "default_msg": "Check out the complete WP Relay guide covering Multi-Link Rules, Word Swaps, Drip Pacer, Deletion Suite, and Quick Commands.",
+        "default_btn": "Read How-To Guide",
+    },
+]
+
+_VALID_FEATURE_KEYS = {item["key"]: item for item in FEATURE_CATALOG}
+
+
+def normalize_whats_new(raw):
+    if not isinstance(raw, dict):
+        return {}
+    fkey = str(raw.get("feature_key", "links") or "links").strip().lower()
+    if fkey not in _VALID_FEATURE_KEYS:
+        fkey = "links"
+    meta = _VALID_FEATURE_KEYS[fkey]
+    return {
+        "id": str(raw.get("id", "") or "").strip(),
+        "active": bool(raw.get("active", False)),
+        "badge": str(raw.get("badge", "WHAT'S NEW") or "WHAT'S NEW").strip()[:32],
+        "title": str(raw.get("title", "") or meta["default_title"]).strip()[:140],
+        "message": str(raw.get("message", "") or "").strip()[:1200],
+        "feature_key": fkey,
+        "feature_label": meta["label"],
+        "button_text": str(raw.get("button_text", "") or meta["default_btn"] or "Go").strip()[:48],
+        "image_url": str(raw.get("image_url", "") or "").strip()[:400],
+        "updated_at": raw.get("updated_at", ""),
+    }
+
+
+def get_whats_new():
+    if not supabase:
+        return {}
+    try:
+        response = supabase.table('platform_state').select('value').eq('key', 'whats_new').execute()
+        if response.data:
+            return normalize_whats_new(response.data[0].get('value'))
+        return {}
+    except Exception:
+        return {}
+
+
+def save_whats_new(payload):
+    normalized = normalize_whats_new(payload)
+    if not supabase:
+        return normalized
+    try:
+        supabase.table('platform_state').upsert({'key': 'whats_new', 'value': normalized}).execute()
+    except Exception:
+        pass
+    return normalized

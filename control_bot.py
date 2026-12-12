@@ -142,7 +142,258 @@ async def wait_for_qr_login_task(chat_id, tmp_client, qr_login, msg, api_id, api
     except Exception as e:
         pass
     await tmp_client.disconnect()
-@bot.on(events.NewMessage(pattern='/start'))
+async def open_feature_in_bot(event, chat_id, feature_key, respond_mode=True):
+    """Run or open any WP Relay feature directly via bot slash command, deep link, or inline Go button."""
+    from database_manager import _VALID_FEATURE_KEYS, get_feature_toggles
+    key = str(feature_key or "links").strip().lower()
+    alias_map = {
+        "word": "replacements",
+        "words": "replacements",
+        "text_swaps": "replacements",
+        "link": "links",
+        "link_rules": "links",
+        "branding": "links",
+        "source": "sources",
+        "target": "targets",
+        "buttons": "cta",
+        "photo": "image",
+        "banner": "image",
+        "vid": "video",
+        "pacer": "drip",
+        "drip_posting": "drip",
+        "quiet": "sleep",
+        "delete": "deletion",
+        "del": "deletion",
+        "filters": "settings",
+        "filter": "settings",
+        "howto": "instructions",
+        "help": "instructions",
+        "guide": "instructions",
+    }
+    key = alias_map.get(key, key)
+    if key not in _VALID_FEATURE_KEYS:
+        key = "links"
+
+    user_data = get_user_data(chat_id)
+    has_session = bool(user_data.get("session_string", ""))
+    toggles = get_feature_toggles() or {}
+
+    async def reply(msg_txt, btns=None):
+        if respond_mode:
+            await event.respond(msg_txt, buttons=btns)
+        else:
+            await event.respond(msg_txt, buttons=btns)
+
+    if key == "instructions":
+        user_states[chat_id] = None
+        text = (
+            "📖 **How To Use WP Relay (Complete Guide)**\n\n"
+            "Choose a section below to see clear instructions, Smart Multi-Link setups, Automation, Deletion Safety, and Quick Commands:"
+        )
+        buttons = [
+            [Button.inline("📲 1. Connect Account (Code / QR / String)", b"inst_connect")],
+            [Button.inline("🎯 2. Sources & Targets", b"inst_channels")],
+            [Button.inline("✨ 3. Multi-Links, Word Swaps & Media", b"inst_modify")],
+            [Button.inline("🚀 4. Drip Posting & Sleep Mode", b"inst_auto")],
+            [Button.inline("🗑️ 5. Deletion Suite & Security PIN", b"inst_deletion")],
+            [Button.inline("⚙️ 6. Filters, AI & Quick Commands", b"inst_advanced")],
+            [Button.inline("🔙 Back to Main Menu", b"back")]
+        ]
+        await reply(text, buttons)
+        return
+
+    if not has_session:
+        await reply(
+            "🔑 **Connect Your Account First**\n\n"
+            "Link your Telegram account first so the bot can apply and run this feature for your channels.",
+            [[Button.inline("🔑 Connect Account", b"connect_account")], [Button.inline("📖 How to Use", b"menu_instructions")]]
+        )
+        return
+
+    if key == "links":
+        user_states[chat_id] = "waiting_for_link"
+        current_link = user_data.get("replace_all_links_with", "")
+        current_user = user_data.get("replace_all_usernames_with", "")
+        current_exclude = user_data.get("exclude_link_keywords", "")
+        rules = user_data.get("link_rules", []) or []
+        rules_txt = "\n".join(
+            f"  • `{r.get('match')}` ➡️ `{r.get('replace') or 'KEEP ORIGINAL'}`"
+            for r in rules if isinstance(r, dict) and r.get("match")
+        ) or "  *(None)*"
+        await reply(
+            f"**🔗 Link & Branding**\n\n"
+            f"Global / Positional Links:\n`{current_link or '(empty)'}`\n"
+            f"Specific Link Rules ({len(rules)}):\n{rules_txt}\n"
+            f"Global Username: `{current_user or '(empty)'}`\n"
+            f"Excluded Links: `{current_exclude or '(none)'}`\n\n"
+            f"**Commands (reply with one):**\n"
+            f"• `RULE=site1.com -> https://my1.com` *(Specific rule; use `KEEP` or blank target to keep original)*\n"
+            f"• `DELRULE=site1.com` or `CLEARRULES`\n"
+            f"• `LINK=https://my1.com | https://my2.com` *(1 link = all, `|` or newline = 1st | 2nd link, `LINK=CLEAR` to clear)*\n"
+            f"• `USER=@youruser`\n"
+            f"• `EXCLUDE=redbagCode, gift` *(or `CLEAR EXCLUDE`)*",
+            [[Button.inline("🔙 Modification Rules", b"back_modifications")], [Button.inline("🏠 Main Menu", b"back")]]
+        )
+        return
+
+    if key == "replacements":
+        swaps = user_data.get("text_swaps", {})
+        msg = "**✏️ Word Swapper**\n\nCurrent Swaps:\n"
+        if not swaps:
+            msg += "*(No words are currently being swapped)*\n"
+        for old, new in swaps.items():
+            msg += f"• `{old}` ➡️ `{new}`\n"
+        user_states[chat_id] = {"step": "waiting_for_old_word"}
+        msg += "\n**What word or phrase do you want to FIND in incoming messages?**"
+        await reply(msg, [[Button.inline("🔙 Back", b"back_modifications")]])
+        return
+
+    if key == "sources":
+        user_states[chat_id] = "waiting_for_sources"
+        current = ", ".join(user_data.get("sources", []))
+        await reply(
+            f"**📌 Edit Sources**\n\nCurrent Sources:\n`{current or '(none)'}`\n\n"
+            "👉 **Forward any message** from a source channel here to add/remove it, or send `@username`, `-100` ID, or `https://t.me/c/...` link.\n"
+            "Type `CLEAR` to remove all or `/cancel` to exit.",
+            [[Button.inline("🔙 Main Menu", b"back")]]
+        )
+        return
+
+    if key == "targets":
+        user_states[chat_id] = "waiting_for_targets"
+        current = ", ".join(user_data.get("targets", []))
+        await reply(
+            f"**🎯 Edit Targets**\n\nCurrent Targets:\n`{current or '(none)'}`\n\n"
+            "👉 **Forward any message** from a target channel here to add/remove it, or send `@username`, `-100` ID, or `https://t.me/c/...` link.\n"
+            "Type `CLEAR` to remove all or `/cancel` to exit.",
+            [[Button.inline("🔙 Main Menu", b"back")]]
+        )
+        return
+
+    if key == "cta":
+        if not is_pro(chat_id):
+            await reply("💎 **CTA Action Buttons [PRO]** requires an active PRO plan. Contact @apklord55.", [[Button.inline("🏠 Main Menu", b"back")]])
+            return
+        if not toggles.get("cta_buttons_unlocked", True) and not is_admin(chat_id):
+            await reply("🔒 This feature is currently locked by the Administrator.", [[Button.inline("🏠 Main Menu", b"back")]])
+            return
+        btns = user_data.get("cta_buttons", [])
+        msg = "🧲 **Call-to-Action Buttons [PRO]**\n\n"
+        if not btns:
+            msg += "No CTA buttons attached yet."
+        else:
+            msg += "Current active CTA buttons:\n\n" + "\n".join(f"{i+1}. `{b['text']}` -> {b['url']}" for i, b in enumerate(btns))
+        await reply(msg, [[Button.inline("➕ Add Button", b"cta_add"), Button.inline("🗑 Clear All", b"cta_clear")], [Button.inline("🔙 Back", b"menu_modifications")]])
+        return
+
+    if key == "image":
+        user_states[chat_id] = "waiting_for_image"
+        current_url = user_data.get("image_swap_url", "")
+        current_path = user_data.get("image_swap_path", "")
+        is_enabled = user_data.get("image_override_enabled", True)
+        status = "Custom Photo Uploaded" if current_path else (current_url or "None")
+        toggle_btn = "🔴 Turn OFF" if is_enabled else "🟢 Turn ON"
+        await reply(
+            f"**🖼 Image Branding**\n\n📸 **Image Overwrite:** `{status}`\nStatus: {'**ENABLED**' if is_enabled else '**DISABLED**'}\n\n"
+            "👉 **Send a Photo** or paste an image URL right now (or `CLEAR` to remove).",
+            [[Button.inline(toggle_btn, b"toggle_image")], [Button.inline("🔙 Back", b"back_modifications")]]
+        )
+        return
+
+    if key == "video":
+        if not is_pro(chat_id):
+            await reply("💎 **Video Swapper [PRO]** requires an active PRO plan. Contact @apklord55.", [[Button.inline("🏠 Main Menu", b"back")]])
+            return
+        if not toggles.get("video_swap_unlocked", True) and not is_admin(chat_id):
+            await reply("🔒 Video Swapper is currently locked by the Administrator.", [[Button.inline("🏠 Main Menu", b"back")]])
+            return
+        user_states[chat_id] = "waiting_for_video"
+        current_url = user_data.get("video_swap_url", "")
+        current_path = user_data.get("video_swap_path", "")
+        is_enabled = user_data.get("video_override_enabled", True)
+        status = "Custom Video Uploaded" if current_path else (current_url or "None")
+        toggle_btn = " 🔴 Turn OFF" if is_enabled else " 🟢 Turn ON"
+        await reply(
+            f"🎥 **Video Swapper [PRO]**\n\n**Current Override:** {status}\n**Status:** {'Active' if is_enabled else 'Inactive'}\n\n"
+            "Send a **Video File** or direct **Video URL** (or type `CLEAR` to remove).",
+            [[Button.inline(toggle_btn, b"toggle_video_override")], [Button.inline("🔙 Back", b"back_modifications")]]
+        )
+        return
+
+    if key == "drip":
+        if not toggles.get("drip_posting_unlocked", False) and not is_admin(chat_id):
+            await reply("🔒 Drip Posting is currently locked by the Administrator.", [[Button.inline("🏠 Main Menu", b"back")]])
+            return
+        interval = user_data.get("drip_interval", 0)
+        queue_len = len(user_data.get("drip_queue", []))
+        status = f"✅ ON ({interval}s)" if interval > 0 else "❌ OFF"
+        await reply(
+            f"🕒 **Drip Posting (Pro Feature)**\n\n**Status:** {status}\n**Messages in Queue:** {queue_len}\n\n👇 **Pick how often to post:**",
+            [
+                [Button.inline("⚡ 30 seconds", b"drip_30"), Button.inline("⏱ 1 minute", b"drip_60")],
+                [Button.inline("🕑 2 minutes", b"drip_120"), Button.inline("🕔 5 minutes", b"drip_300")],
+                [Button.inline("🕙 10 minutes", b"drip_600"), Button.inline("🕧 30 minutes", b"drip_1800")],
+                [Button.inline("🕐 1 hour", b"drip_3600"), Button.inline("✏️ Custom (seconds)", b"drip_custom")],
+                [Button.inline("❌ Disable Drip", b"drip_0")],
+                [Button.inline("🔙 Back", b"back_autoposting")],
+            ]
+        )
+        return
+
+    if key == "sleep":
+        if not toggles.get("sleep_mode_unlocked", False) and not is_admin(chat_id):
+            await reply("🔒 Sleep Mode is currently locked by the Administrator.", [[Button.inline("🏠 Main Menu", b"back")]])
+            return
+        sm = user_data.get("sleep_mode", {})
+        status = "✅ ON" if sm.get("enabled", False) else "❌ OFF"
+        await reply(
+            f"💤 **Sleep Mode / Blackout Window**\n\n**Status:** {status}\n"
+            f"**Start:** {sm.get('start_time', '22:00')} | **End:** {sm.get('end_time', '08:00')} | **UTC Offset:** {sm.get('timezone_offset', 0)}",
+            [[Button.inline("Toggle ON/OFF", b"sleep_toggle")], [Button.inline("✏️ Edit Times", b"sleep_edit")], [Button.inline("🔙 Back", b"back_autoposting")]]
+        )
+        return
+
+    if key == "deletion":
+        if not toggles.get("deletion_unlocked", False) and not is_admin(chat_id):
+            await reply("🔒 Deletion Suite is currently locked by the Administrator.", [[Button.inline("🏠 Main Menu", b"back")]])
+            return
+        mirror = user_data.get("mirror_delete", False)
+        auto_limit = user_data.get("auto_delete_limit", 0)
+        pin = user_data.get("deletion_pin", None)
+        await reply(
+            f"🗑️ **Deletion Suite [PRO]**\n\n"
+            f"**Mirror Delete:** {'✅ ON' if mirror else '❌ OFF'}\n"
+            f"**Auto-Delete Limit:** {f'Keep Last {auto_limit}' if auto_limit > 0 else '❌ OFF'}\n"
+            f"**Security PIN:** {'✅ SET' if pin else '❌ NOT SET'}",
+            [
+                [Button.inline(f"🪞 Mirror Delete: {'✅' if mirror else '❌'}", b"del_toggle_mirror"), Button.inline("⏱️ Auto-Delete Limit", b"del_set_limit")],
+                [Button.inline("🔐 Set Security PIN", b"del_set_pin"), Button.inline("🗑️ Wipe: Last 10", b"wipe_10")],
+                [Button.inline("💣 Wipe: Last 50", b"wipe_50"), Button.inline("📅 Wipe: Today", b"wipe_today")],
+                [Button.inline("🔙 Back", b"back")],
+            ]
+        )
+        return
+
+    if key == "settings":
+        d_status = "✅ ON" if user_data.get("smart_delay_enabled", False) else "❌ OFF"
+        s_status = "✅ ON" if user_data.get("strip_payment_details", False) else "❌ OFF"
+        v_status = "✅ ON" if user_data.get("disable_voicenotes", False) else "❌ OFF"
+        await reply(
+            f"⚙️ **Advanced Settings Panel**\n\n"
+            f"**1. Smart Delay (Anti-Ban):** {d_status}\n"
+            f"**2. Anti-Payment Stripper:** {s_status}\n"
+            f"**3. Skip Audio & Voice Notes:** {v_status}",
+            [
+                [Button.inline(f"Smart Delay [PRO 💎]: {d_status}", b"toggle_smart_delay")],
+                [Button.inline(f"Anti-Payment Stripper [PRO 💎]: {s_status}", b"toggle_anti_payment")],
+                [Button.inline(f"Skip Audio/Voice [PRO 💎]: {v_status}", b"toggle_skip_voice")],
+                [Button.inline("🔙 Back", b"back")]
+            ]
+        )
+        return
+
+
+@bot.on(events.NewMessage(pattern=r'^/start(?:\s+(.+))?$'))
 async def start(event):
     chat_id = event.chat_id
     
@@ -196,12 +447,59 @@ async def start(event):
         await event.respond(msg, buttons=buttons)
         return
     
+    start_arg = ""
+    try:
+        start_arg = (event.pattern_match.group(1) or "").strip()
+    except Exception:
+        start_arg = ""
+    if start_arg.lower().startswith("feat_"):
+        feat_key = start_arg[5:].strip().lower()
+        await open_feature_in_bot(event, chat_id, feat_key, respond_mode=True)
+        return
+
     if not user_data.get('session_string'):
         msg = f"👋 Hi, **{name}**! Welcome to the **WP Relay Dashboard**!{badge}\n\nYour forwarding engine is currently **Disconnected**. Please click **🔑 Connect Account** below to securely link your Telegram account and start forwarding messages."
     else:
         msg = f"👋 Hi, **{name}**! Welcome to the **WP Relay Dashboard**!{badge}\n\nManage your forwarding rules, channels, and replacements directly from this menu."
         
     await event.respond(msg, buttons=get_main_keyboard(chat_id))
+
+
+@bot.on(events.NewMessage(pattern=r'^/(feature|go)(?:\s+([a-zA-Z0-9_]+))?$'))
+async def feature_cmd_handler(event):
+    chat_id = event.chat_id
+    if not is_tenant(chat_id):
+        await event.respond(f"Unauthorized. Your Chat ID is `{chat_id}`. Contact @apklord55.")
+        return
+    user_data = get_user_data(chat_id)
+    if (user_data.get('pro_paused') or (user_data.get('pro_expired_at') and not is_pro(chat_id))) and not is_admin(chat_id):
+        await event.respond("⛔ Your PRO subscription is paused. Contact @apklord55 to renew.")
+        return
+    arg = (event.pattern_match.group(2) or "").strip().lower()
+    if not arg:
+        await event.respond(
+            "🧭 **Available Bot Feature Commands:**\n\n"
+            "`/links` • `/words` • `/sources` • `/targets`\n"
+            "`/cta` • `/image` • `/video` • `/drip`\n"
+            "`/sleep` • `/deletion` • `/settings` • `/guide`",
+            buttons=get_main_keyboard(chat_id)
+        )
+        return
+    await open_feature_in_bot(event, chat_id, arg, respond_mode=True)
+
+
+@bot.on(events.NewMessage(pattern=r'^/(links|words|sources|targets|cta|image|video|drip|sleep|deletion|settings|guide|howto)(?:@\w+)?$'))
+async def direct_feature_slash_handler(event):
+    chat_id = event.chat_id
+    if not is_tenant(chat_id):
+        await event.respond(f"Unauthorized. Your Chat ID is `{chat_id}`. Contact @apklord55.")
+        return
+    user_data = get_user_data(chat_id)
+    if (user_data.get('pro_paused') or (user_data.get('pro_expired_at') and not is_pro(chat_id))) and not is_admin(chat_id):
+        await event.respond("⛔ Your PRO subscription is paused. Contact @apklord55 to renew.")
+        return
+    cmd = (event.pattern_match.group(1) or "").strip().lower()
+    await open_feature_in_bot(event, chat_id, cmd, respond_mode=True)
 
 @bot.on(events.CallbackQuery)
 async def callback(event):
@@ -644,18 +942,25 @@ async def callback(event):
             )
             return
 
+        elif data.startswith("goto_feat:"):
+            feat_key = data.split(":", 1)[1].strip().lower()
+            await event.answer("Opening feature...")
+            await open_feature_in_bot(event, chat_id, feat_key, respond_mode=True)
+            return
+
         elif data == "menu_instructions":
             text = (
-                "📖 **How To Use This Bot (Step-by-Step Guide)**\n\n"
-                "Welcome! Listen carefully, let's break down how this bot works so you can start forwarding your messages sharp sharp without any stress.\n\n"
-                "Select a topic below to read the step-by-step guide for it:"
+                "📖 **How To Use WP Relay (Complete Step-by-Step Guide)**\n\n"
+                "Welcome! Everything in WP Relay works both right here inside the Bot AND in the Mini App Dashboard.\n\n"
+                "Select any topic below to see setup steps, pro tips, and quick bot commands:"
             )
             buttons = [
-                [Button.inline("📲 1. How to Connect Account", b"inst_connect")],
+                [Button.inline("📲 1. Connect Account (Code / QR / String)", b"inst_connect")],
                 [Button.inline("🎯 2. Sources & Targets", b"inst_channels")],
-                [Button.inline("✨ 3. Modifying Messages", b"inst_modify")],
-                [Button.inline("🚀 4. Auto-Posting (Drip/Sleep)", b"inst_auto")],
-                [Button.inline("⚙️ 5. Advanced & AI Features", b"inst_advanced")],
+                [Button.inline("✨ 3. Multi-Links, Word Swaps & Media", b"inst_modify")],
+                [Button.inline("🚀 4. Drip Posting & Sleep Mode", b"inst_auto")],
+                [Button.inline("🗑️ 5. Deletion Suite & Security PIN", b"inst_deletion")],
+                [Button.inline("⚙️ 6. Filters, AI & Quick Commands", b"inst_advanced")],
                 [Button.inline("🔙 Back to Main Menu", b"back")]
             ]
             await event.edit(text, buttons=buttons)
@@ -663,68 +968,105 @@ async def callback(event):
 
         elif data == "inst_connect":
             text = (
-                "📲 **Step 1: Connecting Your Account**\n\n"
-                "First things first, the bot needs to use your Telegram account to read messages and forward them for you.\n\n"
-                "**How to do it:**\n"
-                "1. On the Main Menu, click on **Connect Account**.\n"
-                "2. Enter your phone number (including country code, e.g., +234...).\n"
-                "3. Telegram will send a login code to your Telegram app.\n"
-                "4. Type the code here in the bot. (If you have a 2-Step Verification password, the bot will ask for it).\n\n"
-                "Once connected, your status will change to ✅ Connected. Now you are ready for action!"
+                "📲 **Step 1: Connecting Your Telegram Account**\n\n"
+                "WP Relay connects directly to your Telegram account so you can copy from public, private, and even copy-restricted channels.\n\n"
+                "**3 Ways to Connect:**\n"
+                "1. **SMS / App Code:** Tap **🔑 Connect Account**, enter your `API_ID` & `API_HASH` (from my.telegram.org), then enter your phone + code (+ 2FA if enabled).\n"
+                "2. **QR Login:** Choose **QR Code**, scan from Telegram App (`Settings > Devices > Link Desktop Device`).\n"
+                "3. **Manual Session:** Tap **🛠️ Manual Session Login** to paste an existing `StringSession`.\n\n"
+                "Once linked, status shows 🟢 **Connected**. Tap **🔌 Disconnect** anytime to stop immediately."
             )
-            buttons = [[Button.inline("🔙 Back to Instructions", b"menu_instructions")]]
+            buttons = [
+                [Button.inline("🔑 Connect Account", b"connect_account")],
+                [Button.inline("🔙 Back to Instructions", b"menu_instructions")]
+            ]
             await event.edit(text, buttons=buttons)
             return
 
         elif data == "inst_channels":
             text = (
-                "🎯 **Step 2: Adding Sources and Targets**\n\n"
-                "This is where you tell the bot where to copy messages *from* (Source) and where to paste them *to* (Target).\n\n"
-                "**How to add them:**\n"
-                "1. Click **Sources** or **Targets** on the main menu.\n"
-                "2. Go to the channel you want to add, and **forward any message** from it to this bot.\n"
-                "3. **What if forwarding is blocked?** No shaking! Just copy any post link from the channel (like https://t.me/c/12345/67) and paste it to the bot. It will extract the ID automatically!\n"
-                "4. You can also just type the @username of the channel.\n\n"
-                "**To Remove a channel:** Just forward a message from it again, and the bot will remove it from your list. Sharp sharp!"
+                "🎯 **Step 2: Adding Sources & Targets**\n\n"
+                "**Sources** = channels WP Relay watches automatically.\n"
+                "**Targets** = your channels/groups where edited posts are delivered.\n\n"
+                "**Fastest Way to Add or Remove:**\n"
+                "• Click **📌 Sources** (`/sources`) or **🎯 Targets** (`/targets`).\n"
+                "• **Forward any post** from that channel to this bot — forwarding once adds it, forwarding again removes it!\n"
+                "• **What if forwarding is disabled in Source?** Copy any post link like `https://t.me/c/123456/78` and paste it here, or send `@channelusername` / `-100...` ID.\n"
+                "• Type `CLEAR` to empty your list anytime (up to 15 channels)."
             )
-            buttons = [[Button.inline("🔙 Back to Instructions", b"menu_instructions")]]
+            buttons = [
+                [Button.inline("📌 Open Sources", b"menu_sources"), Button.inline("🎯 Open Targets", b"menu_targets")],
+                [Button.inline("🔙 Back to Instructions", b"menu_instructions")]
+            ]
             await event.edit(text, buttons=buttons)
             return
 
         elif data == "inst_modify":
             text = (
-                "✨ **Step 3: Modifying Your Messages**\n\n"
-                "You don't want to just forward messages raw. You want to brand them as your own! Click **Modification Rules** on the main menu to set this up.\n\n"
-                "• **✏️ Word Swapper**: Did the source channel type their name? Tell the bot to swap their name to your own name automatically!\n"
-                "• **🖼 Image Branding**: You can set a custom photo. If the source posts a picture, the bot will remove their picture and attach your own promotional picture instead. *(Videos & GIFs are completely untouched!)*\n"
-                "• **🔗 Link Replacement**: The bot replaces links with your own referral link. You can also set **Excluded Links** (e.g. `EXCLUDE=redbagCode, gift`) so it completely ignores and preserves special casino or giveaway links!"
+                "✨ **Step 3: Multi-Link Rules, Word Swaps, Media & CTA**\n\n"
+                "Brand every post automatically before it reaches your Targets:\n\n"
+                "• **🔗 2+ Different Links (Smart Rules):** If your source posts 2 different links, do NOT flatten both into one Global Link!\n"
+                "  1) **Specific Rules:** `RULE=site1.com -> https://my1.com` and `RULE=site2.com -> https://my2.com` (or `KEEP` / blank target to preserve untouched — works on `t.me/` too!).\n"
+                "  2) **Multi-Position Slots:** `LINK=https://my1.com | https://my2.com` (or separate lines in Mini App) swaps 1st link -> slot 1, 2nd link -> slot 2.\n"
+                "  3) **Keep All Unmatched:** Type `LINK=CLEAR` so ONLY Specific Rules run.\n"
+                "• **🚫 Exclusions & @Username:** `EXCLUDE=word1, word2` skips matching URLs; `USER=@myhandle` swaps all @mentions & Telegram usernames.\n"
+                "• **📝 Word Swapper (`/words`):** Swap brand phrases or specific words automatically (substituted URLs stay protected from Global Link).\n"
+                "• **🖼 Photo & 🎥 Video Override (`/image`, `/video`):** Replace incoming photos/videos with your own promo file or direct URL.\n"
+                "• **🧲 CTA Buttons (`/cta` PRO):** Append custom clickable link buttons to every post."
             )
-            buttons = [[Button.inline("🔙 Back to Instructions", b"menu_instructions")]]
+            buttons = [
+                [Button.inline("🔗 Open Link Rules", b"menu_links"), Button.inline("📝 Open Word Swapper", b"menu_words")],
+                [Button.inline("🔙 Back to Instructions", b"menu_instructions")]
+            ]
             await event.edit(text, buttons=buttons)
             return
 
         elif data == "inst_auto":
             text = (
-                "🚀 **Step 4: Auto-Posting Suite**\n\n"
-                "Don't just dump 20 messages into your channel at once, it will annoy your subscribers. Manage the flow!\n\n"
-                "• **🕐 Drip Posting**: Holds your forwarded messages in a queue, and releases them one by one based on the time interval you set (e.g., every 5 minutes). Keeps your channel active all day!\n"
-                "• **💤 Sleep Mode**: Set your sleeping time (e.g., 10:00 PM to 7:00 AM). The bot will hold all messages that arrive in the night. Once you wake up by 7:00 AM, it will start dripping them automatically.\n\n"
-                "You can always check your held messages in the **📥 View Queue** menu."
+                "🚀 **Step 4: Auto-Posting (Drip Pacer & Sleep Mode)**\n\n"
+                "Keep your destination channels clean and natural without dumping 20 posts at once:\n\n"
+                "• **🕒 Drip Posting (`/drip` PRO):** Queues incoming posts and releases them one by one (`30s`, `1m`, `5m`, `30m`, `1h`, or custom seconds).\n"
+                "• **💤 Sleep Mode (`/sleep` PRO):** Set a quiet blackout window in 24h format (e.g. `22:00 - 08:00 - 1` for UTC+1). Posts arriving overnight stay queued until morning.\n"
+                "• **📥 Queue Controls:** Open **Auto-Posting Suite -> View Queue** anytime to **Forward All Now** or **Cancel All** held messages."
             )
-            buttons = [[Button.inline("🔙 Back to Instructions", b"menu_instructions")]]
+            buttons = [
+                [Button.inline("🕒 Open Drip Posting", b"menu_drip_posting"), Button.inline("💤 Open Sleep Mode", b"menu_sleep")],
+                [Button.inline("🔙 Back to Instructions", b"menu_instructions")]
+            ]
             await event.edit(text, buttons=buttons)
             return
-            
+
+        elif data == "inst_deletion":
+            text = (
+                "🗑️ **Step 5: Deletion Suite & Security PIN [PRO]**\n\n"
+                "Full control over synced deletions and clean target feeds (`/deletion`):\n\n"
+                "• **🪞 Mirror Delete:** When the source channel deletes a post, WP Relay automatically deletes its copy in your target channels.\n"
+                "• **⏱️ Rolling Auto-Delete Limit:** Set a max post count (e.g. `50`) to automatically prune oldest messages as new ones arrive (`0` = keep all).\n"
+                "• **🔐 4-Digit Security PIN & Manual Wipes:** Set your PIN once to authorize instant **Wipe Last 10**, **Wipe Last 50**, or **Wipe Today** safely."
+            )
+            buttons = [
+                [Button.inline("🗑️ Open Deletion Suite", b"menu_deletion")],
+                [Button.inline("🔙 Back to Instructions", b"menu_instructions")]
+            ]
+            await event.edit(text, buttons=buttons)
+            return
+
         elif data == "inst_advanced":
             text = (
-                "⚙️ **Step 5: Advanced & AI Features**\n\n"
-                "The bot has powerful features hidden in the **Advanced Settings** and **AI Watermark** menus!\n\n"
-                "• **🚫 Restricted Channel Bypass**: If the source channel has 'Restrict Saving Content' ON, the bot will automatically defeat it by silently downloading the video/image to memory and re-uploading it to your target.\n"
-                "• **💵 Anti-Payment Stripper**: Automatically scans and deletes BTC, ETH, USDT, SOL, and Bank Account (Kuda, Opay, etc.) details from forwarded messages.\n"
-                "• **⏱ Smart Delay**: Delays forwarding by 1 to 3 minutes to mimic human behavior and avoid Telegram spam bans.\n"
-                "• **🤖 AI Watermark Generator**: Automatically converts incoming photos into stunning promotional banners with your target text embedded right inside the image!"
+                "⚙️ **Step 6: Safety Filters, Inline Controls & Commands**\n\n"
+                "• **⏱ Smart Delay (`/settings` PRO):** Adds random 1–3 minute human jitter between forwards to protect accounts against spam flags.\n"
+                "• **💵 Anti-Payment Stripper (`/settings` PRO):** Automatically strips BTC/ETH/USDT wallets and Bank Account lines before posting.\n"
+                "• **🎙 Skip Audio/Voice (`/settings` PRO):** Drops incoming voice notes & audio messages cleanly.\n"
+                "• **🚫 Restricted Content Bypass:** Automatically handles copy-protected source channels cleanly (up to 25MB).\n"
+                "• **📤 Manual Post Extractor:** When idle, forward any post or paste a `t.me/...` post link here to extract raw text & media.\n\n"
+                "**Quick Slash & Inline Commands:**\n"
+                "• Bot commands: `/links` `/words` `/sources` `/targets` `/cta` `/image` `/video` `/drip` `/sleep` `/deletion` `/settings` `/guide`\n"
+                "• Inline anywhere: type `@wprelaybot pause` or `@wprelaybot resume` in any chat to pause/resume live forwarding!"
             )
-            buttons = [[Button.inline("🔙 Back to Instructions", b"menu_instructions")]]
+            buttons = [
+                [Button.inline("⚙️ Open Settings", b"menu_settings")],
+                [Button.inline("🔙 Back to Instructions", b"menu_instructions")]
+            ]
             await event.edit(text, buttons=buttons)
             return
 
@@ -935,15 +1277,23 @@ async def callback(event):
             current_link = user_data.get("replace_all_links_with", "")
             current_user = user_data.get("replace_all_usernames_with", "")
             current_exclude = user_data.get("exclude_link_keywords", "")
+            rules = user_data.get("link_rules", []) or []
+            rules_txt = "\n".join(
+                f"  • `{r.get('match')}` ➡️ `{r.get('replace') or 'KEEP ORIGINAL'}`"
+                for r in rules if isinstance(r, dict) and r.get("match")
+            ) or "  *(None)*"
             await event.edit(
                 f"**🔗 Link & Branding**\n\n"
-                f"Global Link: `{current_link}`\n"
-                f"Global Username: `{current_user}`\n"
-                f"Excluded Links: `{current_exclude}`\n\n"
-                f"Reply with:\n"
-                f"`LINK=https://yourlink.com`\n"
-                f"`USER=@youruser`\n"
-                f"`EXCLUDE=redbagCode, gift` (Do not replace links containing these words)",
+                f"Global / Positional Links:\n`{current_link or '(empty)'}`\n"
+                f"Specific Link Rules ({len(rules)}):\n{rules_txt}\n"
+                f"Global Username: `{current_user or '(empty)'}`\n"
+                f"Excluded Links: `{current_exclude or '(none)'}`\n\n"
+                f"**Commands (reply with one):**\n"
+                f"• `RULE=site1.com -> https://my1.com` *(Specific rule; use `KEEP` or blank target to keep original)*\n"
+                f"• `DELRULE=site1.com` or `CLEARRULES`\n"
+                f"• `LINK=https://my1.com | https://my2.com` *(1 link = all, `|` or newline = 1st | 2nd link, `LINK=CLEAR` to clear)*\n"
+                f"• `USER=@youruser`\n"
+                f"• `EXCLUDE=redbagCode, gift` *(or `CLEAR EXCLUDE`)*",
                 buttons=[[Button.inline("🔙 Back", b"back_modifications")]]
             )
             
@@ -1154,11 +1504,36 @@ async def callback(event):
                 [Button.inline("💎 Manage PRO Users", b"admin_manage_pro")],
                 [Button.inline("➕ Add Tenant", b"admin_add"), Button.inline("➖ Remove Tenant", b"admin_remove")],
                 [Button.inline("👥 View Tenants", b"admin_view"), Button.inline("📊 Analytics", b"admin_analytics")],
-                [Button.inline("⚙️ Feature Toggles", b"admin_features")],
+                [Button.inline("⚙️ Feature Toggles", b"admin_features"), Button.inline("✨ What's New Modal", b"admin_whats_new_info")],
                 [Button.inline("📢 Broadcast", b"admin_broadcast"), Button.inline("✨ AI Generate", b"admin_ai_broadcast")],
                 [Button.inline("🔙 Back to Dashboard", b"back")]
             ]
             await event.edit(msg, buttons=buttons)
+
+        elif data in ("admin_whats_new_info", "admin_wn_disable") and is_admin(chat_id):
+            from database_manager import get_whats_new, save_whats_new
+            wn = get_whats_new()
+            if data == "admin_wn_disable" and wn:
+                wn["active"] = False
+                wn = save_whats_new(wn)
+                await event.answer("What's New modal disabled!", alert=True)
+            status_str = "🟢 ACTIVE LIVE" if (wn and wn.get("active")) else "⚫ HIDDEN"
+            title_str = wn.get("title") or "(none)"
+            feat_str = wn.get("feature_label") or wn.get("feature_key") or "links"
+            msg_preview = wn.get("message") or "(no message set)"
+            await event.edit(
+                f"✨ **Mini App What's New Modal**\n\n"
+                f"**Status:** {status_str}\n"
+                f"**Headline:** `{title_str}`\n"
+                f"**Go Target Feature:** `{feat_str}`\n\n"
+                f"**Message:**\n{msg_preview}\n\n"
+                f"👉 Open **Admin Control Center -> What's New** in the Mini App to choose a feature, edit text, and optionally broadcast to Bot & Channel.",
+                buttons=[
+                    [Button.inline("🛑 Disable Modal Now", b"admin_wn_disable")],
+                    [Button.inline("🔙 Back", b"admin_panel")]
+                ]
+            )
+            return
             
         elif data == "admin_analytics" and is_admin(chat_id):
             import datetime
@@ -2146,28 +2521,76 @@ async def text_handler(event):
         await event.respond(res_msg.strip() or "No changes made.", buttons=get_main_keyboard(chat_id))
         
     elif state == "waiting_for_link":
-        if text.startswith("LINK="):
-            user_data["replace_all_links_with"] = text.split("=", 1)[1].strip()
+        upper_text = text.upper()
+        if upper_text.startswith("LINK="):
+            raw_link_val = text.split("=", 1)[1].strip()
+            if raw_link_val.upper() == "CLEAR":
+                user_data["replace_all_links_with"] = ""
+                save_user_data(chat_id, user_data)
+                user_states[chat_id] = None
+                await event.respond("✅ Global link cleared! Specific Link Rules still apply if set.", buttons=get_main_keyboard(chat_id))
+            else:
+                user_data["replace_all_links_with"] = raw_link_val
+                save_user_data(chat_id, user_data)
+                user_states[chat_id] = None
+                await event.respond("✅ Global / positional link(s) updated!", buttons=get_main_keyboard(chat_id))
+        elif upper_text.startswith("RULE="):
+            rule_body = text.split("=", 1)[1].strip()
+            if "->" in rule_body:
+                m_kw, rep_url = rule_body.split("->", 1)
+            elif "=" in rule_body:
+                m_kw, rep_url = rule_body.split("=", 1)
+            else:
+                m_kw, rep_url = rule_body, ""
+            m_kw = m_kw.strip()
+            rep_url = rep_url.strip()
+            if not m_kw:
+                await event.respond("❌ Provide a keyword/domain to match, e.g. `RULE=site1.com -> https://my1.com`")
+                return
+            rules = list(user_data.get("link_rules", []) or [])
+            updated = False
+            for r in rules:
+                if isinstance(r, dict) and str(r.get("match", "")).strip().lower() == m_kw.lower():
+                    r["match"] = m_kw
+                    r["replace"] = rep_url
+                    updated = True
+                    break
+            if not updated:
+                rules.append({"match": m_kw, "replace": rep_url})
+            user_data["link_rules"] = rules
             save_user_data(chat_id, user_data)
             user_states[chat_id] = None
-            await event.respond("✅ Global link updated!", buttons=get_main_keyboard(chat_id))
-        elif text.startswith("USER="):
+            target_desc = rep_url if (rep_url and rep_url.upper() != "KEEP") else "KEEP ORIGINAL"
+            await event.respond(f"✅ Saved Specific Link Rule: `{m_kw}` ➡️ `{target_desc}`", buttons=get_main_keyboard(chat_id))
+        elif upper_text.startswith("DELRULE="):
+            m_kw = text.split("=", 1)[1].strip().lower()
+            rules = [r for r in (user_data.get("link_rules", []) or []) if not (isinstance(r, dict) and str(r.get("match", "")).strip().lower() == m_kw)]
+            user_data["link_rules"] = rules
+            save_user_data(chat_id, user_data)
+            user_states[chat_id] = None
+            await event.respond(f"🗑️ Removed link rule matching `{m_kw}`.", buttons=get_main_keyboard(chat_id))
+        elif upper_text == "CLEARRULES":
+            user_data["link_rules"] = []
+            save_user_data(chat_id, user_data)
+            user_states[chat_id] = None
+            await event.respond("🗑️ All Specific Link Rules cleared!", buttons=get_main_keyboard(chat_id))
+        elif upper_text.startswith("USER="):
             user_data["replace_all_usernames_with"] = text.split("=", 1)[1].strip()
             save_user_data(chat_id, user_data)
             user_states[chat_id] = None
             await event.respond("✅ Global username updated!", buttons=get_main_keyboard(chat_id))
-        elif text.startswith("EXCLUDE="):
+        elif upper_text.startswith("EXCLUDE="):
             user_data["exclude_link_keywords"] = text.split("=", 1)[1].strip()
             save_user_data(chat_id, user_data)
             user_states[chat_id] = None
             await event.respond("✅ Link exclusions updated!", buttons=get_main_keyboard(chat_id))
-        elif text.upper() == "CLEAR EXCLUDE":
+        elif upper_text == "CLEAR EXCLUDE":
             user_data["exclude_link_keywords"] = ""
             save_user_data(chat_id, user_data)
             user_states[chat_id] = None
             await event.respond("✅ Link exclusions cleared!", buttons=get_main_keyboard(chat_id))
         else:
-            await event.respond("❌ Invalid format. Use `LINK=...`, `USER=...` or `EXCLUDE=...`")
+            await event.respond("❌ Invalid format. Use `LINK=...`, `RULE=match -> url`, `DELRULE=...`, `USER=...` or `EXCLUDE=...`")
             
     elif state == "waiting_for_image":
         if text.upper() == "CLEAR":

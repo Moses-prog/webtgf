@@ -801,6 +801,28 @@
                 <span class="slider"></span>
             </label>
         </div>
+        <div class="list-item" id="row-whats-new" onclick="showWhatsNewModal(true)" style="display:none;">
+            <div class="icon-box"><svg viewBox="0 0 24 24"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"></path></svg></div>
+            <div class="item-text">
+                <div class="item-title" id="wn-row-title">What's New</div>
+                <div class="item-subtitle" id="wn-row-sub">See the latest feature update</div>
+            </div>
+            <div class="item-right">
+                <span class="chip active" id="wn-row-badge">NEW</span>
+                <svg class="chevron" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </div>
+        </div>
+        <div class="list-item" onclick="openModal('instructions')">
+            <div class="icon-box"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></div>
+            <div class="item-text">
+                <div class="item-title">How to Use Guide</div>
+                <div class="item-subtitle">Full guide & bot quick commands (/links, /words...)</div>
+            </div>
+            <div class="item-right">
+                <span class="chip" style="color:var(--text-main);">GUIDE</span>
+                <svg class="chevron" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </div>
+        </div>
     </div>
 
     <button class="primary-btn" onclick="Telegram.WebApp.close()">
@@ -902,6 +924,26 @@
 
                 <button class="btn-submit" id="pro-dur-submit-btn" onclick="submitProDuration()">Apply PRO Duration</button>
                 <button class="btn-sm-action" id="pro-dur-revoke-btn" onclick="submitProRevoke()" style="display:none; width:100%; margin-top:8px; padding:10px; background:rgba(255,69,58,0.12); color:#ff453a; border:1px solid rgba(255,69,58,0.3); border-radius:8px; font-size:13px;">Revoke PRO Access (Set Free)</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- WHAT'S NEW ANNOUNCEMENT MODAL -->
+    <div id="whats-new-overlay" onclick="dismissWhatsNew(true)" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.72); backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); z-index:9990; align-items:center; justify-content:center; padding:18px;">
+        <div id="whats-new-modal" onclick="event.stopPropagation()" style="background:var(--card-bg); border:1px solid var(--border-color); border-radius:18px; padding:20px; width:100%; max-width:400px; box-shadow:0 20px 50px rgba(0,0,0,0.45); overflow:hidden;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                <span id="wn-badge" class="chip active" style="font-size:10px; letter-spacing:0.5px;">WHAT'S NEW</span>
+                <button type="button" onclick="dismissWhatsNew(true)" style="background:none; border:none; color:var(--text-muted); font-size:20px; line-height:1; cursor:pointer; padding:2px 6px;" aria-label="Close">&times;</button>
+            </div>
+            <div id="wn-image-wrap" style="display:none; margin-bottom:12px; border-radius:12px; overflow:hidden; border:1px solid var(--border-color);">
+                <img id="wn-image" style="width:100%; max-height:170px; object-fit:cover; display:block;" alt="Feature highlight">
+            </div>
+            <h3 id="wn-title" style="font-size:18px; font-weight:700; color:var(--text-main); margin-bottom:8px; line-height:1.25;">New Update Available</h3>
+            <div id="wn-message" style="font-size:13px; color:var(--text-muted); line-height:1.5; margin-bottom:14px; word-break:break-word;"></div>
+            <div id="wn-feature-pill" style="font-size:11px; color:var(--text-muted); background:var(--bg-color); border:1px solid var(--border-color); border-radius:10px; padding:8px 10px; margin-bottom:14px;"></div>
+            <div style="display:flex; gap:8px;">
+                <button type="button" onclick="dismissWhatsNew(true)" class="btn-submit" style="flex:1; margin-top:0; background:var(--border-color); color:var(--text-main);">Later</button>
+                <button type="button" id="wn-go-btn" onclick="goToWhatsNewFeature()" class="btn-submit" style="flex:2; margin-top:0; background:var(--accent); color:#ffffff;">Go &rarr;</button>
             </div>
         </div>
     </div>
@@ -1663,6 +1705,94 @@
                         </div>
                     </div>
                 `;
+            } else if (currentAdminTab === 'whats_new') {
+                const wn = d.whats_new || {};
+                const catalog = Array.isArray(d.feature_catalog) && d.feature_catalog.length ? d.feature_catalog : [
+                    { key: 'links', label: 'Multi-Link & Specific Link Rules', bot_cmd: '/links', default_title: 'Smart Multi-Link & Link Rules', default_msg: 'Map 2+ different links cleanly without overwriting them with one global URL.', default_btn: 'Open Link Rules' },
+                    { key: 'replacements', label: 'Word Replacements', bot_cmd: '/words', default_title: 'Word Replacements', default_msg: 'Swap phrases automatically before forwarding.', default_btn: 'Open Word Swapper' },
+                    { key: 'sources', label: 'Source Channels', bot_cmd: '/sources', default_title: 'Source Channels', default_msg: 'Add or remove monitored source channels.', default_btn: 'Open Sources' },
+                    { key: 'targets', label: 'Target Channels', bot_cmd: '/targets', default_title: 'Target Channels', default_msg: 'Add destination channels.', default_btn: 'Open Targets' },
+                    { key: 'cta', label: 'CTA Action Buttons', bot_cmd: '/cta', default_title: 'CTA Action Buttons', default_msg: 'Add clickable link buttons under forwarded posts.', default_btn: 'Open CTA Buttons' },
+                    { key: 'image', label: 'Photo Banner Override', bot_cmd: '/image', default_title: 'Photo Banner Override', default_msg: 'Replace incoming photos with your custom banner.', default_btn: 'Open Photo Override' },
+                    { key: 'video', label: 'Video Swapper', bot_cmd: '/video', default_title: 'Video Swapper', default_msg: 'Override incoming videos with custom clips.', default_btn: 'Open Video Swapper' },
+                    { key: 'drip', label: 'Drip Posting Pacer', bot_cmd: '/drip', default_title: 'Drip Posting Pacer', default_msg: 'Space forwarded posts cleanly on a delay.', default_btn: 'Open Drip Pacer' },
+                    { key: 'sleep', label: 'Sleep Mode', bot_cmd: '/sleep', default_title: 'Sleep Mode', default_msg: 'Pause forwarding during quiet night hours.', default_btn: 'Open Sleep Mode' },
+                    { key: 'deletion', label: 'Deletion Suite', bot_cmd: '/deletion', default_title: 'Deletion Suite', default_msg: 'Mirror deletions and keep only the latest N posts.', default_btn: 'Open Deletion Suite' },
+                    { key: 'settings', label: 'Filters & Anti-Ban Switches', bot_cmd: '/settings', default_title: 'Safety Filters', default_msg: 'Enable Smart Delay, Payment Stripper, and Voice Filter.', default_btn: 'Open Filters' },
+                    { key: 'instructions', label: 'How to Use Guide', bot_cmd: '/guide', default_title: 'Updated Bot Guide', default_msg: 'Read the complete step-by-step WP Relay guide.', default_btn: 'Open Guide' }
+                ];
+                window._adminFeatureCatalog = catalog;
+                const selKey = wn.feature_key || catalog[0].key;
+                const selMeta = catalog.find(c => c.key === selKey) || catalog[0];
+                const featureOptions = catalog.map(c =>
+                    `<option value="${escapeHtml(c.key)}" ${c.key === selKey ? 'selected' : ''}>${escapeHtml(c.label)} (${escapeHtml(c.bot_cmd || '')})</option>`
+                ).join('');
+
+                tabHtml = `
+                    <div class="form-card">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                            <span class="form-label" style="margin-bottom:0;">Mini App What's New Modal</span>
+                            <span class="chip ${wn.active ? 'active' : 'off'}" id="wn-admin-status">${wn.active ? 'ACTIVE LIVE' : 'HIDDEN'}</span>
+                        </div>
+                        <div class="form-hint">Choose any feature below. When users click <b>Go</b> in the Mini App, it jumps straight to that feature; in Bot/Channel broadcasts, it runs that feature command inside the bot!</div>
+
+                        <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; color:var(--text-main); margin:10px 0;">
+                            <input type="checkbox" id="chk-wn-active" ${wn.active !== false ? 'checked' : ''} style="width:17px; height:17px; accent-color:var(--accent);">
+                            <span>Show What's New popup to Mini App users</span>
+                        </label>
+
+                        <div class="form-label" style="margin-top:8px;">Target Feature ("Go" Destination)</div>
+                        <select id="sel-wn-feature" class="form-input" style="margin-bottom:8px;" onchange="adminFillWhatsNewPreset(false)">
+                            ${featureOptions}
+                        </select>
+                        <button type="button" class="btn-sm-action" style="margin-bottom:10px;" onclick="adminFillWhatsNewPreset(true)">Auto-Fill Title & Description from Feature</button>
+
+                        <div class="form-label">Badge Label</div>
+                        <input type="text" id="inp-wn-badge" class="form-input" value="${escapeHtml(wn.badge || "WHAT'S NEW")}" placeholder="NEW FEATURE" style="margin-bottom:8px;">
+
+                        <div class="form-label">Modal Headline</div>
+                        <input type="text" id="inp-wn-title" class="form-input" value="${escapeHtml(wn.title || selMeta.default_title)}" placeholder="Smart Multi-Link & Link Rules" style="margin-bottom:8px;">
+
+                        <div class="form-label">Announcement Message</div>
+                        <textarea id="inp-wn-msg" class="form-input" rows="3" style="min-height:86px; resize:vertical; margin-bottom:8px;" placeholder="Explain what's new and how users can use it...">${escapeHtml(wn.message || selMeta.default_msg)}</textarea>
+
+                        <div class="form-label">"Go" Button Text</div>
+                        <input type="text" id="inp-wn-btn-text" class="form-input" value="${escapeHtml(wn.button_text || selMeta.default_btn)}" placeholder="Open Feature" style="margin-bottom:8px;">
+
+                        <div class="form-label">Optional Banner Image URL</div>
+                        <input type="text" id="inp-wn-img" class="form-input" value="${escapeHtml(wn.image_url || '')}" placeholder="https://.../banner.png (optional)" style="margin-bottom:12px;">
+                    </div>
+
+                    <div class="form-card">
+                        <div class="form-label">Optional Broadcast (When Publishing)</div>
+                        <div class="form-hint">Also deliver this What's New announcement with a clickable Go button to Bot users and/or your Official Channel.</div>
+
+                        <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; color:var(--text-main); margin-bottom:8px;">
+                            <input type="checkbox" id="chk-wn-bot" style="width:17px; height:17px; accent-color:var(--accent);">
+                            <span>Also broadcast to Bot Users (button runs feature in Bot)</span>
+                        </label>
+                        <label style="display:flex; align-items:center; gap:8px; font-size:11px; color:var(--text-muted); margin:0 0 12px 24px;">
+                            <input type="checkbox" id="chk-wn-bot-preview" style="width:15px; height:15px; accent-color:var(--accent);">
+                            <span>Preview Bot DM to Admin only (do not send to all tenants)</span>
+                        </label>
+
+                        <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; color:var(--text-main); margin-bottom:8px;">
+                            <input type="checkbox" id="chk-wn-channel" style="width:17px; height:17px; accent-color:var(--accent);">
+                            <span>Also publish to Official Channel (button opens Bot feature)</span>
+                        </label>
+                        <input type="text" id="inp-wn-channel-target" class="form-input" value="@webtgfv1" placeholder="@webtgfv1" style="margin-bottom:8px;">
+                        <label style="display:flex; align-items:center; gap:8px; font-size:11px; color:var(--text-muted); margin-bottom:12px;">
+                            <input type="checkbox" id="chk-wn-channel-pin" style="width:15px; height:15px; accent-color:var(--accent);">
+                            <span>Pin announcement in Channel</span>
+                        </label>
+
+                        <button type="button" class="btn-submit" id="btn-wn-publish" style="margin-top:0;" onclick="adminSaveWhatsNew()">Publish What's New</button>
+                        <div style="display:flex; gap:8px; margin-top:8px;">
+                            <button type="button" class="btn-submit" style="flex:1; margin-top:0; background:var(--border-color); color:var(--text-main);" onclick="adminPreviewWhatsNewModal()">Preview Modal</button>
+                            <button type="button" class="btn-submit" style="flex:1; margin-top:0; background:rgba(255,69,58,0.16); color:#ff453a;" onclick="adminDisableWhatsNew()">Disable Modal</button>
+                        </div>
+                    </div>
+                `;
             } else if (currentAdminTab === 'system') {
                 tabHtml = `
                     <div class="form-card">
@@ -1699,6 +1829,7 @@
                     <button class="seg-btn ${currentAdminTab==='overview'?'active':''}" onclick="switchAdminTab('overview')">Overview</button>
                     <button class="seg-btn ${currentAdminTab==='subscriptions'?'active':''}" onclick="switchAdminTab('subscriptions')">PRO Hub</button>
                     <button class="seg-btn ${currentAdminTab==='tenants'?'active':''}" onclick="switchAdminTab('tenants')">Tenants</button>
+                    <button class="seg-btn ${currentAdminTab==='whats_new'?'active':''}" onclick="switchAdminTab('whats_new')">What's New</button>
                     <button class="seg-btn ${currentAdminTab==='channel'?'active':''}" onclick="switchAdminTab('channel')">Channel</button>
                     <button class="seg-btn ${currentAdminTab==='broadcast'?'active':''}" onclick="switchAdminTab('broadcast')">Broadcast</button>
                     <button class="seg-btn ${currentAdminTab==='system'?'active':''}" onclick="switchAdminTab('system')">System</button>
@@ -2256,6 +2387,113 @@
                 if (sendBtn) { sendBtn.disabled = false; sendBtn.innerText = "Send Broadcast"; }
                 if (prevBtn) { prevBtn.disabled = false; prevBtn.innerText = "Preview to Me"; }
             }
+        }
+
+        function adminFillWhatsNewPreset(forceOverwrite) {
+            const sel = document.getElementById('sel-wn-feature');
+            if (!sel) return;
+            const key = sel.value;
+            const catalog = window._adminFeatureCatalog || [];
+            const meta = catalog.find(c => c.key === key);
+            if (!meta) return;
+
+            const titleInp = document.getElementById('inp-wn-title');
+            const msgInp = document.getElementById('inp-wn-msg');
+            const btnInp = document.getElementById('inp-wn-btn-text');
+
+            if (forceOverwrite || (titleInp && (!titleInp.value.trim() || catalog.some(c => c.default_title === titleInp.value.trim())))) {
+                if (titleInp) titleInp.value = meta.default_title;
+            }
+            if (forceOverwrite || (msgInp && (!msgInp.value.trim() || catalog.some(c => c.default_msg === msgInp.value.trim())))) {
+                if (msgInp) msgInp.value = meta.default_msg;
+            }
+            if (forceOverwrite || (btnInp && (!btnInp.value.trim() || catalog.some(c => c.default_btn === btnInp.value.trim())))) {
+                if (btnInp) btnInp.value = meta.default_btn;
+            }
+        }
+
+        function adminPreviewWhatsNewModal() {
+            const wn = {
+                id: 'preview_' + Date.now(),
+                active: true,
+                badge: document.getElementById('inp-wn-badge')?.value.trim() || "WHAT'S NEW",
+                title: document.getElementById('inp-wn-title')?.value.trim() || 'New Update',
+                message: document.getElementById('inp-wn-msg')?.value.trim() || '',
+                feature_key: document.getElementById('sel-wn-feature')?.value || 'links',
+                button_text: document.getElementById('inp-wn-btn-text')?.value.trim() || 'Go',
+                image_url: document.getElementById('inp-wn-img')?.value.trim() || '',
+                feature_label: (window._adminFeatureCatalog || []).find(c => c.key === document.getElementById('sel-wn-feature')?.value)?.label || ''
+            };
+            closeAdminModal();
+            setTimeout(() => showWhatsNewModal(true, wn, true), 260);
+        }
+
+        async function adminSaveWhatsNew() {
+            const btn = document.getElementById('btn-wn-publish');
+            const payload = {
+                active: !!document.getElementById('chk-wn-active')?.checked,
+                feature_key: document.getElementById('sel-wn-feature')?.value || 'links',
+                badge: document.getElementById('inp-wn-badge')?.value.trim() || "WHAT'S NEW",
+                title: document.getElementById('inp-wn-title')?.value.trim() || '',
+                message: document.getElementById('inp-wn-msg')?.value.trim() || '',
+                button_text: document.getElementById('inp-wn-btn-text')?.value.trim() || 'Go',
+                image_url: document.getElementById('inp-wn-img')?.value.trim() || '',
+                broadcast_bot: !!document.getElementById('chk-wn-bot')?.checked,
+                broadcast_bot_preview: !!document.getElementById('chk-wn-bot-preview')?.checked,
+                broadcast_channel: !!document.getElementById('chk-wn-channel')?.checked,
+                channel_target: document.getElementById('inp-wn-channel-target')?.value.trim() || '@webtgfv1',
+                channel_pin: !!document.getElementById('chk-wn-channel-pin')?.checked
+            };
+
+            if (btn) { btn.disabled = true; btn.innerText = 'Publishing...'; }
+            try {
+                const res = await fetch('/api/admin_whats_new', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify(payload)
+                });
+                const d = await res.json();
+                if (d.success) {
+                    adminCachedData.whats_new = d.whats_new;
+                    currentUserData.whats_new = d.whats_new;
+                    updateWhatsNewEntryUI(d.whats_new);
+                    let notes = [d.whats_new?.active ? "Mini App What's New modal is LIVE." : "What's New modal saved (hidden)."];
+                    if (d.bot_broadcast) {
+                        notes.push(d.bot_broadcast.success ? `Bot DM: ${d.bot_broadcast.sent}/${d.bot_broadcast.total} sent.` : `Bot DM error: ${d.bot_broadcast.error}`);
+                    }
+                    if (d.channel_broadcast) {
+                        notes.push(d.channel_broadcast.success ? `Channel: posted to ${payload.channel_target}.` : `Channel error: ${d.channel_broadcast.error}`);
+                    }
+                    tg.showAlert(notes.join(' '));
+                    renderAdminModalContent();
+                } else {
+                    tg.showAlert(d.error || "Failed to publish What's New");
+                }
+            } catch(e) {
+                tg.showAlert("Network error");
+            } finally {
+                if (btn) { btn.disabled = false; btn.innerText = "Publish What's New"; }
+            }
+        }
+
+        async function adminDisableWhatsNew() {
+            try {
+                const res = await fetch('/api/admin_whats_new', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ action: 'disable' })
+                });
+                const d = await res.json();
+                if (d.success) {
+                    adminCachedData.whats_new = d.whats_new;
+                    currentUserData.whats_new = d.whats_new;
+                    updateWhatsNewEntryUI(d.whats_new);
+                    tg.showAlert("What's New modal disabled for Mini App users.");
+                    renderAdminModalContent();
+                } else {
+                    tg.showAlert(d.error || 'Could not disable modal');
+                }
+            } catch(e) { tg.showAlert("Network error"); }
         }
 
         async function adminSaveApiConfig() {
@@ -2861,16 +3099,8 @@
 
                 document.getElementById('sub-words').innerText = swapsCount > 0 ? `${swapsCount} replacements configured` : 'Find and swap words or phrases';
                 
-                // Links chip
-                if (data.replace_all_links_with) {
-                    document.getElementById('sub-links').innerText = `Active: ${data.replace_all_links_with}`;
-                    document.getElementById('chip-links').innerText = 'ACTIVE';
-                    document.getElementById('chip-links').className = 'chip active';
-                } else {
-                    document.getElementById('sub-links').innerText = 'Replace all URLs and @mentions';
-                    document.getElementById('chip-links').innerText = 'OFF';
-                    document.getElementById('chip-links').className = 'chip off';
-                }
+                // Links & Specific Link Rules chip
+                updateLinksSummaryUI(data);
 
                 // Image Override
                 if (data.image_swap_url) {
@@ -3007,6 +3237,18 @@
                 document.getElementById('toggle-smart-delay').checked = !!data.smart_delay_enabled;
                 document.getElementById('toggle-mirror-delete').checked = !!data.mirror_delete;
 
+                // Update What's New row and auto-open modal on unseen active release
+                updateWhatsNewEntryUI(data.whats_new);
+                const deepFeature = new URLSearchParams(window.location.search).get('feature');
+                if (deepFeature) {
+                    setTimeout(() => navigateToFeature(deepFeature), 150);
+                } else if (!inspectedTenantId && data.whats_new && data.whats_new.active && data.whats_new.id) {
+                    const seenId = localStorage.getItem('webtgf_seen_whats_new');
+                    if (seenId !== String(data.whats_new.id)) {
+                        setTimeout(() => showWhatsNewModal(false, data.whats_new), 280);
+                    }
+                }
+
                 return true;
             } catch (err) {
                 console.error("fetchStatus error", err);
@@ -3100,6 +3342,11 @@
                 subEl.innerText = 'Automatically delete oldest posts to maintain a fixed count.';
                 customBody.style.display = 'block';
                 renderAutoDeleteCustomModal();
+            } else if (type === 'instructions') {
+                titleEl.innerText = 'WP Relay How-To Guide';
+                subEl.innerText = 'Complete guide for all features & bot shortcuts.';
+                customBody.style.display = 'block';
+                renderInstructionsCustomModal();
             }
 
             try { tg.HapticFeedback?.impactOccurred('light'); } catch(e){}
@@ -3272,27 +3519,134 @@
             } catch(e) { tg.showAlert("Network error"); }
         }
 
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function updateLinksSummaryUI(data) {
+            const subEl = document.getElementById('sub-links');
+            const chipEl = document.getElementById('chip-links');
+            if (!subEl || !chipEl) return;
+
+            const rules = Array.isArray(data.link_rules) ? data.link_rules : [];
+            const rawGlobal = String(data.replace_all_links_with || '').trim();
+            const multiSlots = rawGlobal ? rawGlobal.split(/[\r\n|]+/).map(s => s.trim()).filter(Boolean) : [];
+            const globalUser = String(data.replace_all_usernames_with || '').trim();
+
+            if (rules.length > 0 && multiSlots.length > 0) {
+                subEl.innerText = `${rules.length} specific rule${rules.length === 1 ? '' : 's'} + ${multiSlots.length} fallback link${multiSlots.length === 1 ? '' : 's'}`;
+                chipEl.innerText = 'ACTIVE';
+                chipEl.className = 'chip active';
+            } else if (rules.length > 0) {
+                subEl.innerText = `${rules.length} specific link rule${rules.length === 1 ? '' : 's'} active`;
+                chipEl.innerText = 'ACTIVE';
+                chipEl.className = 'chip active';
+            } else if (multiSlots.length > 1) {
+                subEl.innerText = `${multiSlots.length} positional multi-links active`;
+                chipEl.innerText = 'MULTI';
+                chipEl.className = 'chip active';
+            } else if (multiSlots.length === 1) {
+                subEl.innerText = `Active: ${multiSlots[0]}`;
+                chipEl.innerText = 'ACTIVE';
+                chipEl.className = 'chip active';
+            } else if (globalUser) {
+                subEl.innerText = `Username: ${globalUser}`;
+                chipEl.innerText = 'ACTIVE';
+                chipEl.className = 'chip active';
+            } else {
+                subEl.innerText = 'Map 2+ links, custom rules & @mentions';
+                chipEl.innerText = 'OFF';
+                chipEl.className = 'chip off';
+            }
+        }
+
         // --- CUSTOM MODAL RENDERERS ---
         function renderLinksCustomModal() {
             const custom = document.getElementById('modal-custom-body');
+            const rules = Array.isArray(currentUserData.link_rules) ? currentUserData.link_rules : [];
+            const rulesHtml = rules.map((r, i) => `
+                <div class="item-row">
+                    <div style="min-width:0; flex:1; padding-right:8px;">
+                        <div style="font-size:13px; font-weight:600; color:var(--text-main); word-break:break-all;">Match: ${escapeHtml(r.match)}</div>
+                        <div style="font-size:11px; color:var(--text-muted); word-break:break-all;">${r.replace && r.replace.toUpperCase() !== 'KEEP' ? '&rarr; ' + escapeHtml(r.replace) : '&#128274; KEEP ORIGINAL (untouched)'}</div>
+                    </div>
+                    <button class="btn-del" onclick="deleteLinkRule(${i})" aria-label="Delete link rule"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>
+                </div>
+            `).join('');
+
             custom.innerHTML = `
                 <div class="form-card">
-                    <div class="form-label">Replace ALL Links With</div>
-                    <div class="form-hint">Every link in forwarded posts will be substituted with this URL.</div>
-                    <input type="text" id="inp-global-link" class="form-input" placeholder="https://mychannel.t.me" value="${currentUserData.replace_all_links_with || ''}">
+                    <div class="form-label">Specific Link Rules (Multiple Different Links)</div>
+                    <div class="form-hint">Map each source domain or link keyword to its own URL (or leave destination empty to keep the original link untouched). Runs BEFORE Global Link so each link keeps its own destination.</div>
+                    <input type="text" id="inp-rule-match" class="form-input" placeholder="When URL contains (e.g. site1.com or signup)" style="margin-bottom:8px;">
+                    <input type="text" id="inp-rule-replace" class="form-input" placeholder="Replace with URL (leave blank to KEEP original)" style="margin-bottom:8px;">
+                    <button class="btn-submit" onclick="addLinkRule()">+ Add Specific Link Rule</button>
+                    ${rules.length > 0 ? `<div style="margin-top:12px;">${rulesHtml}</div>` : ''}
+                </div>
+                <div class="form-card">
+                    <div class="form-label">Global / Multi-Position Fallback Links</div>
+                    <div class="form-hint"><b>One URL:</b> replaces all unmatched links.<br><b>Two+ URLs (one per line):</b> replaces 1st link &rarr; line 1, 2nd link &rarr; line 2 (write <code>KEEP</code> on a line to skip a slot).<br><b>Leave Empty:</b> only Specific Link Rules apply.</div>
+                    <textarea id="inp-global-link" class="form-input" rows="3" style="min-height:76px; resize:vertical;" placeholder="https://my-first-link.com&#10;https://my-second-link.com">${escapeHtml(currentUserData.replace_all_links_with || '')}</textarea>
                 </div>
                 <div class="form-card">
                     <div class="form-label">Exclude Link Keywords</div>
-                    <div class="form-hint">Links containing these words will NOT be replaced (comma-separated).</div>
-                    <input type="text" id="inp-exclude-link" class="form-input" placeholder="example.com, t.me/vip" value="${currentUserData.exclude_link_keywords || ''}">
+                    <div class="form-hint">Unmatched links containing these words will NOT be replaced (comma-separated).</div>
+                    <input type="text" id="inp-exclude-link" class="form-input" placeholder="example.com, t.me/vip" value="${escapeHtml(currentUserData.exclude_link_keywords || '')}">
                 </div>
                 <div class="form-card">
                     <div class="form-label">Replace ALL Usernames With</div>
                     <div class="form-hint">Replaces any @username mention in posts with your handler.</div>
-                    <input type="text" id="inp-global-user" class="form-input" placeholder="@MyOfficialChannel" value="${currentUserData.replace_all_usernames_with || ''}">
+                    <input type="text" id="inp-global-user" class="form-input" placeholder="@MyOfficialChannel" value="${escapeHtml(currentUserData.replace_all_usernames_with || '')}">
                 </div>
-                <button class="btn-submit" onclick="saveLinksModal()">Save Changes</button>
+                <button class="btn-submit" onclick="saveLinksModal()">Save Link & Username Settings</button>
             `;
+        }
+
+        async function addLinkRule() {
+            const matchVal = document.getElementById('inp-rule-match').value.trim();
+            const replaceVal = document.getElementById('inp-rule-replace').value.trim();
+            if (!matchVal) return tg.showAlert("Enter the source link keyword or domain to match.");
+            const userId = getEffectiveUserId();
+
+            try {
+                const res = await fetch('/api/manage_link_rule', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ user_id: userId, action: 'add', match: matchVal, replace: replaceVal })
+                });
+                const d = await res.json();
+                if (d.success) {
+                    currentUserData.link_rules = d.link_rules || [];
+                    updateLinksSummaryUI(currentUserData);
+                    renderLinksCustomModal();
+                } else {
+                    tg.showAlert(d.error || "Failed to add link rule");
+                }
+            } catch(e) { tg.showAlert("Network error"); }
+        }
+
+        async function deleteLinkRule(idx) {
+            const userId = getEffectiveUserId();
+            try {
+                const res = await fetch('/api/manage_link_rule', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ user_id: userId, action: 'remove', index: idx })
+                });
+                const d = await res.json();
+                if (d.success) {
+                    currentUserData.link_rules = d.link_rules || [];
+                    updateLinksSummaryUI(currentUserData);
+                    renderLinksCustomModal();
+                } else {
+                    tg.showAlert(d.error || "Failed to remove link rule");
+                }
+            } catch(e) { tg.showAlert("Network error"); }
         }
 
         async function saveLinksModal() {
@@ -3312,15 +3666,8 @@
                     currentUserData.replace_all_links_with = link;
                     currentUserData.exclude_link_keywords = ex;
                     currentUserData.replace_all_usernames_with = usr;
-                    if (link) {
-                        document.getElementById('sub-links').innerText = `Active: ${link}`;
-                        document.getElementById('chip-links').innerText = 'ACTIVE';
-                        document.getElementById('chip-links').className = 'chip active';
-                    } else {
-                        document.getElementById('sub-links').innerText = 'Replace all URLs and @mentions';
-                        document.getElementById('chip-links').innerText = 'OFF';
-                        document.getElementById('chip-links').className = 'chip off';
-                    }
+                    if (Array.isArray(d.link_rules)) currentUserData.link_rules = d.link_rules;
+                    updateLinksSummaryUI(currentUserData);
                     tg.showAlert("Link settings saved");
                     closeModal();
                 }
@@ -3613,6 +3960,109 @@
                     tg.showAlert(d.error || "Failed to set auto-delete limit");
                 }
             } catch(e) { tg.showAlert("Network error"); }
+        }
+
+        let activeWhatsNewObj = null;
+        let isWhatsNewPreview = false;
+
+        function updateWhatsNewEntryUI(wn) {
+            const row = document.getElementById('row-whats-new');
+            if (!row) return;
+            if (wn && wn.active && wn.id) {
+                row.style.display = 'flex';
+                const tEl = document.getElementById('wn-row-title');
+                const sEl = document.getElementById('wn-row-sub');
+                const bEl = document.getElementById('wn-row-badge');
+                if (tEl) tEl.innerText = wn.title || "What's New";
+                if (sEl) sEl.innerText = wn.feature_label ? `Featured: ${wn.feature_label}` : 'Tap to view latest release';
+                if (bEl) bEl.innerText = wn.badge || 'NEW';
+            } else {
+                row.style.display = 'none';
+            }
+        }
+
+        function showWhatsNewModal(forceOpen, overrideObj, previewMode) {
+            const wn = overrideObj || currentUserData?.whats_new;
+            if (!wn || (!wn.active && !forceOpen)) return;
+            activeWhatsNewObj = wn;
+            isWhatsNewPreview = !!previewMode;
+
+            document.getElementById('wn-badge').innerText = wn.badge || "WHAT'S NEW";
+            document.getElementById('wn-title').innerText = wn.title || 'New Feature Update';
+            document.getElementById('wn-message').innerHTML = escapeHtml(wn.message || '').replace(/\n/g, '<br>');
+
+            const imgWrap = document.getElementById('wn-image-wrap');
+            const imgEl = document.getElementById('wn-image');
+            if (wn.image_url && /^https?:\/\//i.test(wn.image_url)) {
+                imgEl.src = wn.image_url;
+                imgWrap.style.display = 'block';
+            } else {
+                imgWrap.style.display = 'none';
+            }
+
+            const pill = document.getElementById('wn-feature-pill');
+            pill.innerText = `Direct shortcut: ${wn.feature_label || wn.feature_key || 'Feature'}`;
+
+            const goBtn = document.getElementById('wn-go-btn');
+            goBtn.innerHTML = `${escapeHtml(wn.button_text || 'Go')} &rarr;`;
+
+            const overlay = document.getElementById('whats-new-overlay');
+            overlay.style.display = 'flex';
+            try { tg.HapticFeedback?.impactOccurred('light'); } catch(e){}
+        }
+
+        function dismissWhatsNew(markSeen) {
+            if (markSeen && !isWhatsNewPreview && activeWhatsNewObj?.id) {
+                try { localStorage.setItem('webtgf_seen_whats_new', String(activeWhatsNewObj.id)); } catch(e){}
+            }
+            const overlay = document.getElementById('whats-new-overlay');
+            if (overlay) overlay.style.display = 'none';
+        }
+
+        function navigateToFeature(featureKey) {
+            const key = String(featureKey || 'links').trim().toLowerCase();
+            if (['sources', 'targets', 'replacements', 'links', 'cta', 'image', 'video', 'watermark', 'drip', 'sleep', 'deletion', 'instructions'].includes(key)) {
+                openModal(key);
+                return;
+            }
+            if (key === 'settings') {
+                const targetEl = document.getElementById('toggle-smart-delay')?.closest('.list-group') || document.getElementById('toggle-smart-delay');
+                if (targetEl) {
+                    targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    targetEl.style.boxShadow = '0 0 0 2px var(--accent)';
+                    setTimeout(() => { targetEl.style.boxShadow = ''; }, 2000);
+                }
+                return;
+            }
+            openModal('links');
+        }
+
+        function goToWhatsNewFeature() {
+            const targetKey = activeWhatsNewObj?.feature_key || 'links';
+            dismissWhatsNew(true);
+            setTimeout(() => navigateToFeature(targetKey), 120);
+        }
+
+        function renderInstructionsCustomModal() {
+            const custom = document.getElementById('modal-custom-body');
+            custom.innerHTML = `
+                <div class="form-card">
+                    <div class="form-label">1. Channels & Connection</div>
+                    <div class="form-hint" style="margin-bottom:0;">Link your Telegram account in the bot (<code>/start</code> -> Connect Account, QR, or StringSession). Add <b>Sources</b> (watch) and <b>Targets</b> (deliver) by forwarding a message or pasting <code>@username</code> / <code>t.me/c/...</code> link.</div>
+                </div>
+                <div class="form-card">
+                    <div class="form-label">2. Single, Multi-Link & Specific Link Rules</div>
+                    <div class="form-hint" style="margin-bottom:0;">• <b>2 Different Links:</b> Open <b>Global Links &amp; Usernames</b> &rarr; add <b>Specific Link Rules</b> (e.g. <code>site1.com</code> &rarr; Link 1, <code>site2.com</code> &rarr; Link 2 or blank to Keep Original).<br>• <b>Changing URLs:</b> Paste 2+ URLs (one per line) in Global Link so 1st link gets line 1 and 2nd gets line 2 (use <code>KEEP</code> to skip a position).</div>
+                </div>
+                <div class="form-card">
+                    <div class="form-label">3. Swaps, Media, CTA & Automation</div>
+                    <div class="form-hint" style="margin-bottom:0;">Use <b>Word Replacements</b>, <b>Photo/Video Swapper</b>, <b>CTA Buttons</b>, <b>Drip Pacer</b> (30s-1h spacing), <b>Sleep Mode</b>, <b>Rolling Auto-Delete</b>, <b>Mirror Delete</b>, <b>Anti-Ban Delay</b>, and <b>Anti-Payment Stripper</b>.</div>
+                </div>
+                <div class="form-card">
+                    <div class="form-label">4. Direct Bot Commands</div>
+                    <div class="form-hint" style="margin-bottom:0;">Run <code>/links</code>, <code>/words</code>, <code>/sources</code>, <code>/targets</code>, <code>/cta</code>, <code>/image</code>, <code>/video</code>, <code>/drip</code>, <code>/sleep</code>, <code>/deletion</code>, <code>/settings</code>, or <code>/guide</code> directly in the Telegram bot anytime.</div>
+                </div>
+            `;
         }
 
         async function checkAuthAndInit() {

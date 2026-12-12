@@ -195,7 +195,8 @@ HTML_TEMPLATE = """
                     <h3 class="text-lg font-bold text-purple-600 mb-2"><i class="fa-solid fa-wand-magic-sparkles mr-2"></i> Global Swaps</h3>
                     <p class="text-sm text-gray-700 leading-relaxed">
                         Instead of replacing words one-by-one, use <b>Global Swaps</b> to save time:<br><br>
-                        - If you set a <b>Global Link</b>, the bot will find ANY clickable website link in the message and replace it with yours.<br>
+                        - If you set a <b>Global Link</b>, the bot replaces remaining links cleanly — or paste <b>2+ links on separate lines</b> to map 1st link &rarr; line 1, 2nd link &rarr; line 2.<br>
+                        - Use <b>Specific Link Rules</b> to match different domains/keywords (e.g. <code>site1.com</code> &rarr; Link 1, <code>site2.com</code> &rarr; Link 2 or Keep Original).<br>
                         - If you set a <b>Global Username</b>, the bot will automatically change any mention (like <code>@admin</code> or <code>@creator</code>) to your username.
                     </p>
                 </div>
@@ -436,15 +437,55 @@ HTML_TEMPLATE = """
                     <h2 class="text-md md:text-lg font-bold text-gray-800 mb-4 border-b border-gray-300/50 pb-2">2. Global Links & Media Swapper</h2>
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8">
                         <div>
-                            <label class="block text-sm font-semibold text-gray-700 mb-2">Replace ANY Link With:</label>
-                            <p class="text-xs text-gray-500 mb-2">Forces all links in messages to become this URL.</p>
-                            <input type="text" name="global_link" value="{{ json_data.get('replace_all_links_with', '') }}" placeholder="https://my-affiliate.com" class="w-full neumorphic-inset px-4 py-3 rounded-xl outline-none text-gray-700 text-sm">
+                            <label class="block text-sm font-semibold text-gray-700 mb-2">Replace Links (Single, Multi-Line Positional, or Empty):</label>
+                            <p class="text-xs text-gray-500 mb-2">Enter 1 URL to replace all unmatched links, 2+ URLs (one per line) for 1st link, 2nd link, etc. (or write <code>KEEP</code> on a line), or leave blank.</p>
+                            <textarea name="global_link" rows="3" placeholder="https://my-first-link.com&#10;https://my-second-link.com" class="w-full neumorphic-inset px-4 py-3 rounded-xl outline-none text-gray-700 text-sm">{{ json_data.get('replace_all_links_with', '') }}</textarea>
+                            <label class="block text-xs font-semibold text-gray-600 mt-3 mb-1">Exclude Link Keywords (comma-separated):</label>
+                            <input type="text" name="exclude_link_keywords" value="{{ json_data.get('exclude_link_keywords', '') }}" placeholder="redbagCode, gift" class="w-full neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm">
                         </div>
                         <div>
                             <label class="block text-sm font-semibold text-gray-700 mb-2">Replace ALL Usernames With:</label>
                             <p class="text-xs text-gray-500 mb-2">Instantly changes any @mention to yours.</p>
                             <input type="text" name="global_username" value="{{ json_data.get('replace_all_usernames_with', '') }}" placeholder="@myusername" class="w-full neumorphic-inset px-4 py-3 rounded-xl outline-none text-gray-700 text-sm">
                         </div>
+                    </div>
+
+                    <div class="mt-6 pt-6 border-t border-gray-300/50">
+                        <label class="block text-sm font-semibold text-gray-700 mb-1">Specific Link Rules (2+ Different Links)</label>
+                        <p class="text-xs text-gray-500 mb-3">Match a link keyword/domain (even <code>t.me/</code>) and map it to its own destination link. Leave "Replace with" empty to keep original untouched.</p>
+                        <div id="link-rules-container" class="space-y-3">
+                            {% for lr in json_data.get('link_rules', []) %}
+                            <div class="flex flex-col md:flex-row md:items-center space-y-2 md:space-y-0 md:space-x-3 group bg-white/30 p-3 md:p-0 rounded-xl md:bg-transparent">
+                                <input type="text" name="link_match[]" value="{{ lr.get('match', '') }}" class="w-full md:w-2/5 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="When URL contains (e.g. site1.com)">
+                                <i class="fa-solid fa-arrow-right text-gray-400 text-center hidden md:block"></i>
+                                <input type="text" name="link_replace[]" value="{{ lr.get('replace', '') }}" class="w-full md:flex-1 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="Replace with URL (blank = KEEP original)">
+                                <button type="button" onclick="this.parentElement.remove()" class="text-red-400 hover:text-red-600 px-2 text-sm self-end md:self-auto">Remove</button>
+                            </div>
+                            {% endfor %}
+                            <div class="flex flex-col md:flex-row md:items-center space-y-2 md:space-y-0 md:space-x-3 group bg-white/30 p-3 md:p-0 rounded-xl md:bg-transparent">
+                                <input type="text" name="link_match[]" class="w-full md:w-2/5 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="When URL contains (e.g. site1.com)">
+                                <i class="fa-solid fa-arrow-right text-gray-400 text-center hidden md:block"></i>
+                                <input type="text" name="link_replace[]" class="w-full md:flex-1 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="Replace with URL (blank = KEEP original)">
+                                <button type="button" onclick="this.parentElement.remove()" class="text-red-400 hover:text-red-600 px-2 text-sm self-end md:self-auto">Remove</button>
+                            </div>
+                        </div>
+                        <button type="button" onclick="addLinkRuleRow()" class="mt-3 text-xs font-semibold text-gray-600 hover:text-gray-900 bg-white/40 px-4 py-2 rounded-lg shadow-sm">
+                            <i class="fa-solid fa-plus mr-1"></i> Add Link Rule
+                        </button>
+                        <script>
+                            function addLinkRuleRow() {
+                                const c = document.getElementById('link-rules-container');
+                                const row = document.createElement('div');
+                                row.className = 'flex flex-col md:flex-row md:items-center space-y-2 md:space-y-0 md:space-x-3 group bg-white/30 p-3 md:p-0 rounded-xl md:bg-transparent';
+                                row.innerHTML = `
+                                    <input type="text" name="link_match[]" class="w-full md:w-2/5 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="When URL contains (e.g. site2.com)">
+                                    <i class="fa-solid fa-arrow-right text-gray-400 text-center hidden md:block"></i>
+                                    <input type="text" name="link_replace[]" class="w-full md:flex-1 neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm" placeholder="Replace with URL (blank = KEEP original)">
+                                    <button type="button" onclick="this.parentElement.remove()" class="text-red-400 hover:text-red-600 px-2 text-sm self-end md:self-auto">Remove</button>
+                                `;
+                                c.appendChild(row);
+                            }
+                        </script>
                     </div>
                     
                     <div class="mt-6 pt-6 border-t border-gray-300/50">
@@ -999,8 +1040,18 @@ def update_tenant():
                 user_data['image_swap_path'] = filepath
                 user_data['image_swap_url'] = ''
             
-    user_data["replace_all_usernames_with"] = request.form.get('global_username', '')
-    user_data["replace_all_links_with"] = request.form.get('global_link', '')
+    user_data["replace_all_usernames_with"] = request.form.get('global_username', '').strip()
+    user_data["replace_all_links_with"] = request.form.get('global_link', '').strip()
+    user_data["exclude_link_keywords"] = request.form.get('exclude_link_keywords', '').strip()
+
+    link_matches = request.form.getlist('link_match[]')
+    link_replaces = request.form.getlist('link_replace[]')
+    link_rules = []
+    for lm, lr in zip(link_matches, link_replaces):
+        lm_clean = lm.strip()
+        if lm_clean:
+            link_rules.append({"match": lm_clean, "replace": lr.strip()})
+    user_data["link_rules"] = link_rules
     
     save_user_data(chat_id, user_data)
         
@@ -1235,10 +1286,11 @@ def api_admin_overview():
     if auth_user != admin_id:
         return jsonify({"error": "Admin privileges required"}), 403
 
-    from database_manager import get_tenants, get_stats, get_all_users, get_user_data, get_feature_toggles
+    from database_manager import get_tenants, get_stats, get_all_users, get_user_data, get_feature_toggles, get_whats_new, FEATURE_CATALOG
     tenants = get_tenants()
     stats = get_stats()
     toggles = get_feature_toggles()
+    whats_new = get_whats_new()
 
     tenant_details = []
     pro_count = 0
@@ -1271,6 +1323,8 @@ def api_admin_overview():
         "pro_count": pro_count,
         "free_count": free_count,
         "toggles": toggles,
+        "whats_new": whats_new,
+        "feature_catalog": FEATURE_CATALOG,
         "api_id": os.getenv("API_ID", ""),
         "api_hash": os.getenv("API_HASH", ""),
         "has_session": bool(os.getenv("SESSION_STRING")),
@@ -1925,6 +1979,123 @@ def api_admin_broadcast():
         "details": details
     })
 
+@app.route('/api/admin_whats_new', methods=['POST'])
+def api_admin_whats_new():
+    auth_user = get_authenticated_user()
+    admin_id = str(os.getenv("ADMIN_ID", "5628105961"))
+    if auth_user != admin_id and session.get('role') != 'admin':
+        return jsonify({"error": "Admin privileges required"}), 403
+
+    data = request.get_json(silent=True) or {}
+    from database_manager import get_whats_new, save_whats_new, get_tenants, FEATURE_CATALOG
+    import html as html_lib
+
+    action = str(data.get('action', '') or '').strip().lower()
+    existing = get_whats_new()
+
+    if action == 'disable':
+        if existing:
+            existing['active'] = False
+            saved = save_whats_new(existing)
+        else:
+            saved = save_whats_new({"active": False})
+        return jsonify({"success": True, "whats_new": saved})
+
+    active = bool(data.get('active', True))
+    feature_key = str(data.get('feature_key', 'links') or 'links').strip().lower()
+    valid_meta = next((f for f in FEATURE_CATALOG if f['key'] == feature_key), FEATURE_CATALOG[0])
+
+    title = str(data.get('title', '') or '').strip() or valid_meta['default_title']
+    message = str(data.get('message', '') or '').strip() or valid_meta['default_msg']
+    badge = str(data.get('badge', "WHAT'S NEW") or "WHAT'S NEW").strip()
+    button_text = str(data.get('button_text', '') or '').strip() or valid_meta['default_btn']
+    image_url = str(data.get('image_url', '') or '').strip()
+
+    new_id = existing.get('id') if (not active and existing.get('id')) else f"wn_{int(time.time() * 1000)}"
+    saved = save_whats_new({
+        "id": new_id,
+        "active": active,
+        "badge": badge,
+        "title": title,
+        "message": message,
+        "feature_key": valid_meta['key'],
+        "button_text": button_text,
+        "image_url": image_url,
+        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    })
+
+    result = {"success": True, "whats_new": saved}
+
+    broadcast_bot = bool(data.get('broadcast_bot', False))
+    broadcast_bot_preview = bool(data.get('broadcast_bot_preview', False))
+    broadcast_channel = bool(data.get('broadcast_channel', False))
+    channel_target = str(data.get('channel_target', '@webtgfv1') or '@webtgfv1').strip() or '@webtgfv1'
+    channel_pin = bool(data.get('channel_pin', False))
+
+    if broadcast_bot or broadcast_channel:
+        safe_badge = html_lib.escape(saved['badge'])
+        safe_title = html_lib.escape(saved['title'])
+        safe_msg = html_lib.escape(saved['message'])
+        safe_cmd = html_lib.escape(valid_meta.get('bot_cmd', '/links'))
+        announcement_html = (
+            f"✨ <b>{safe_badge}: {safe_title}</b>\n\n"
+            f"{safe_msg}\n\n"
+            f"👉 Tap below to jump straight to <b>{html_lib.escape(valid_meta['label'])}</b> (or send <code>{safe_cmd}</code>)."
+        )
+        bot_token = os.getenv('BOT_TOKEN', '').strip()
+
+        if broadcast_bot:
+            if not bot_token:
+                result["bot_broadcast"] = {"success": False, "error": "BOT_TOKEN not configured"}
+            else:
+                targets = [admin_id] if broadcast_bot_preview else [str(t) for t in get_tenants()]
+                if not targets:
+                    targets = [admin_id]
+                seen = set()
+                unique_targets = [t for t in targets if not (t in seen or seen.add(t))]
+                bot_reply_markup = {
+                    "inline_keyboard": [[
+                        {"text": f"🚀 {saved['button_text']}", "callback_data": f"goto_feat:{saved['feature_key']}"}
+                    ]]
+                }
+                sent_cnt = 0
+                fail_cnt = 0
+                for t in unique_targets:
+                    try:
+                        resp = _post_telegram_broadcast_target(
+                            bot_token=bot_token,
+                            target_id=t,
+                            msg_text=announcement_html,
+                            reply_markup=bot_reply_markup,
+                            image_url=saved['image_url'] if saved['image_url'].startswith(('http://', 'https://')) else None,
+                        )
+                        if resp.status_code == 200:
+                            sent_cnt += 1
+                        else:
+                            fail_cnt += 1
+                    except Exception:
+                        fail_cnt += 1
+                result["bot_broadcast"] = {"success": True, "sent": sent_cnt, "failed": fail_cnt, "total": len(unique_targets)}
+
+        if broadcast_channel:
+            try:
+                import channel_engine
+                bot_info = channel_engine.get_bot_status() if bot_token else {}
+                bot_uname = str(bot_info.get('username') or channel_engine.DEFAULT_BOT_USERNAME).lstrip('@')
+                deep_link = f"https://t.me/{bot_uname}?start=feat_{saved['feature_key']}"
+                ch_res = channel_engine.publish_to_channel(
+                    text=announcement_html,
+                    buttons=[{"text": f"🚀 {saved['button_text']}", "url": deep_link, "style": "primary"}],
+                    pin=channel_pin,
+                    target_channel=channel_target,
+                    image_path=None,
+                )
+                result["channel_broadcast"] = ch_res
+            except Exception as ch_err:
+                result["channel_broadcast"] = {"success": False, "error": str(ch_err)}
+
+    return jsonify(result)
+
 @app.route('/api/admin_ai_generate_broadcast', methods=['POST'])
 def api_admin_ai_generate_broadcast():
     auth_user = get_authenticated_user()
@@ -2317,10 +2488,11 @@ def api_user_status():
         
     ADMIN_ID = os.getenv("ADMIN_ID", "")
     is_admin = (str(user_id) == str(ADMIN_ID))
-    from database_manager import get_user_data, get_feature_toggles
+    from database_manager import get_user_data, get_feature_toggles, get_whats_new, FEATURE_CATALOG
     import channel_engine
     user_data = get_user_data(user_id)
     toggles = get_feature_toggles() or {}
+    whats_new = get_whats_new() or {}
     
     has_session = bool(user_data.get('session_string'))
     is_pro = user_data.get('is_pro', False)
@@ -2353,6 +2525,7 @@ def api_user_status():
         "text_swaps": user_data.get('text_swaps', {}),
         "replace_all_links_with": user_data.get('replace_all_links_with', ''),
         "exclude_link_keywords": user_data.get('exclude_link_keywords', ''),
+        "link_rules": user_data.get('link_rules', []),
         "replace_all_usernames_with": user_data.get('replace_all_usernames_with', ''),
         "image_override_enabled": user_data.get('image_override_enabled', True),
         "image_swap_url": user_data.get('image_swap_url', ''),
@@ -2368,7 +2541,9 @@ def api_user_status():
         "mirror_delete": user_data.get('mirror_delete', False),
         "auto_delete_limit": user_data.get('auto_delete_limit', 0),
         "strip_payment_details": user_data.get('strip_payment_details', False),
-        "disable_voicenotes": user_data.get('disable_voicenotes', False)
+        "disable_voicenotes": user_data.get('disable_voicenotes', False),
+        "whats_new": whats_new,
+        "feature_catalog": FEATURE_CATALOG,
     })
 
 def validate_channel_input(x):
@@ -2483,11 +2658,64 @@ def api_save_branding():
 
     from database_manager import get_user_data, save_user_data
     user_data = get_user_data(user_id)
-    user_data['replace_all_links_with'] = data.get('global_link', '').strip()
-    user_data['exclude_link_keywords'] = data.get('exclude_keywords', '').strip()
-    user_data['replace_all_usernames_with'] = data.get('global_username', '').strip()
+    user_data['replace_all_links_with'] = str(data.get('global_link', '') or '').strip()
+    user_data['exclude_link_keywords'] = str(data.get('exclude_keywords', '') or '').strip()
+    user_data['replace_all_usernames_with'] = str(data.get('global_username', '') or '').strip()
+    if 'link_rules' in data and isinstance(data['link_rules'], list):
+        sanitized_rules = []
+        for r in data['link_rules']:
+            if isinstance(r, dict):
+                m_val = str(r.get('match', '') or '').strip()
+                rep_val = str(r.get('replace', '') or '').strip()
+                if m_val:
+                    sanitized_rules.append({"match": m_val, "replace": rep_val})
+        user_data['link_rules'] = sanitized_rules
     save_user_data(user_id, user_data)
-    return jsonify({"success": True})
+    return jsonify({"success": True, "link_rules": user_data.get('link_rules', [])})
+
+@app.route('/api/manage_link_rule', methods=['POST'])
+def api_manage_link_rule():
+    data = request.get_json(silent=True) or {}
+    requested_user = data.get('user_id')
+    user_id, err = check_permission(requested_user)
+    if err:
+        return err
+
+    action = str(data.get('action', '') or '').strip().lower()
+    if action not in ('add', 'remove'):
+        return jsonify({"error": "Invalid action"}), 400
+
+    from database_manager import get_user_data, save_user_data
+    user_data = get_user_data(user_id)
+    rules = list(user_data.get('link_rules', []) or [])
+
+    if action == 'add':
+        match_kw = str(data.get('match', '') or '').strip()
+        replace_url = str(data.get('replace', '') or '').strip()
+        if not match_kw:
+            return jsonify({"error": "Please enter a link keyword or domain to match"}), 400
+        if len(rules) >= 25:
+            return jsonify({"error": "Maximum 25 specific link rules allowed"}), 400
+        updated = False
+        for item in rules:
+            if isinstance(item, dict) and str(item.get('match', '')).strip().lower() == match_kw.lower():
+                item['match'] = match_kw
+                item['replace'] = replace_url
+                updated = True
+                break
+        if not updated:
+            rules.append({"match": match_kw, "replace": replace_url})
+    elif action == 'remove':
+        idx = data.get('index')
+        match_kw = str(data.get('match', '') or '').strip().lower()
+        if idx is not None and isinstance(idx, int) and 0 <= idx < len(rules):
+            rules.pop(idx)
+        elif match_kw:
+            rules = [r for r in rules if not (isinstance(r, dict) and str(r.get('match', '')).strip().lower() == match_kw)]
+
+    user_data['link_rules'] = rules
+    save_user_data(user_id, user_data)
+    return jsonify({"success": True, "link_rules": rules})
 
 @app.route('/api/manage_cta', methods=['POST'])
 def api_manage_cta():
