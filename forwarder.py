@@ -266,18 +266,281 @@ def apply_rules(text, user_data):
     # Restore shielded custom replacements & kept links
     for idx, original_val in enumerate(protected_tokens):
         text = text.replace(f"\x00WPPROTECT_{idx}\x00", original_val)
-    # 4. Strip Account/Payment Details (Crypto & Banks)
+    # 4. Smart Strip / Replace Account & Payment Details (Crypto & Banks)
     if user_data.get("strip_payment_details", False):
-        # ETH/BSC
-        text = re.sub(r'(?i)^.*0x[a-f0-9]{40}.*$\n?', '', text, flags=re.MULTILINE)
-        # BTC (Legacy, Segwit)
-        text = re.sub(r'(?i)^.*(?<![a-z0-9])(1[a-km-zA-HJ-NP-Z1-9]{25,34}|3[a-km-zA-HJ-NP-Z1-9]{25,34}|bc1[a-z0-9]{39,59})(?![a-z0-9]).*$\n?', '', text, flags=re.MULTILINE)
-        # TRON/USDT TRC20 (Starts with T, 34 chars)
-        text = re.sub(r'(?i)^.*(?<![a-z0-9])T[a-km-zA-HJ-NP-Z1-9]{33}(?![a-z0-9]).*$\n?', '', text, flags=re.MULTILINE)
-        # Bank/Account keywords
-        text = re.sub(r'(?i)^.*(account\s*details|account\s*name|account\s*no|acc\s*no|account\s*number|bank\s*:|bank\s*name|bank\s*account|routing|iban|sort\s*code|paypal|cashapp|skrill|neteller|paystack|opay|palmpay|kuda|moniepoint).*$\n?', '', text, flags=re.MULTILINE)
+        text = process_payment_details(text, user_data)
 
     return text
+
+
+_ETH_ADDR_RE = re.compile(r'\b0x[a-fA-F0-9]{40}\b')
+_BTC_ADDR_RE = re.compile(r'(?<![a-zA-Z0-9])(?:bc1[a-z0-9]{39,59}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})(?![a-zA-Z0-9])')
+_TRON_ADDR_RE = re.compile(r'(?<![a-zA-Z0-9])T[a-km-zA-HJ-NP-Z1-9]{33}(?![a-zA-Z0-9])')
+_TON_ADDR_RE = re.compile(r'(?<![a-zA-Z0-9_-])(?:EQ|UQ)[A-Za-z0-9_-]{46}(?![a-zA-Z0-9_-])')
+_LTC_ADDR_RE = re.compile(r'(?<![a-zA-Z0-9])ltc1[a-z0-9]{39,59}(?![a-z0-9])')
+_IBAN_RE = re.compile(r'\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b')
+_CRYPTO_LABEL_RE = re.compile(r'\b(?:wallet|address|trc[\s-]?20|erc[\s-]?20|bep[\s-]?20|usdt|usdc|btc|bitcoin|eth|ethereum|bnb|sol|solana|ton|ltc|trx|tron|binance\s*pay|bybit(?:\s*(?:id|uid|pay))?|crypto)\b', re.I)
+_BASE58_CANDIDATE_RE = re.compile(r'(?<![a-zA-Z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![a-zA-Z0-9])')
+_ACCT_NON_PAYMENT_PHRASE_RE = re.compile(r'\b(?:create|register|open|make|set\s*up|setup|verify|new|free|demo|vip|sign\s*up)\s+(?:an?\s+)?account\b', re.I)
+_PAYMENT_FIELD_LABEL_RE = re.compile(
+    r'(?:'
+    r'\b(?:account|acct|acc|a/c)\s*(?:details?|name|holder|no\.?|num(?:ber)?|info|id)\b'
+    r'|(?:^|[\s\W])(?:account|acct|acc|a/c)\s*[:=\-–👉➡]'
+    r'|\b(?:bank\s*(?:name|details?|account|acct|no\.?|num(?:ber)?|transfer)|receiving\s*bank|beneficiary(?:\s*(?:name|bank|account))?)\b'
+    r'|(?:^|[\s\W])bank\s*[:=\-–👉➡]'
+    r'|\b(?:routing\s*(?:no|num(?:ber)?)?|iban|swift(?:\s*code)?|sort\s*code|ifsc|bsb)\b'
+    r'|\b(?:name|holder)\s*[:=\-–👉➡]\s*[A-Za-z]'
+    r')',
+    re.I
+)
+_KNOWN_PROVIDER_RE = re.compile(
+    r'\b(?:'
+    r'opay|palmpay|palm\s*pay|moniepoint|kuda|paystack|flutterwave|chipper(?:\s*cash)?|fairmoney|alat|'
+    r'gtbank|gtb|first\s*bank|firstbank|access\s*bank|zenith(?:\s*bank)?|uba|united\s*bank\s*for\s*africa|'
+    r'fidelity(?:\s*bank)?|union\s*bank|sterling(?:\s*bank)?|wema(?:\s*bank)?|polaris(?:\s*bank)?|'
+    r'keystone(?:\s*bank)?|stanbic(?:\s*ibtc)?|fcmb|ecobank|jaiz(?:\s*bank)?|providus(?:\s*bank)?|'
+    r'taj\s*bank|lotus\s*bank|vfd(?:\s*mfb)?|mtn\s*momo|telecel\s*cash|vodafone\s*cash|airteltigo|m-?pesa|'
+    r'paypal|cashapp|cash\s*app|zelle|venmo|skrill|neteller|revolut|wise\s*(?:bank|account|transfer|pay|id)|wise\.com|binance\s*pay|bybit\s*(?:id|uid|pay)'
+    r')\b',
+    re.I
+)
+_PAYMENT_HEADER_RE = re.compile(
+    r'\b(?:account|acct|bank|payment|deposit|transfer|wallet|crypto|payout|receiving)\b',
+    re.I
+)
+_HEADER_CUE_RE = re.compile(
+    r'\b(?:details?|info|information|method|address|account|here|below|send\s+(?:payment|money|funds|to)|pay\s+(?:to|via|here)|transfer\s+to|deposit\s+(?:to|into))\b|[:👉👇➡]',
+    re.I
+)
+_NON_NAME_WORD_RE = re.compile(
+    r'\b(?:click|tap|join|win|winnings|dm|pm|inbox|message|screenshot|proof|receipt|promocode|promo|code|signal|mines|traps|time|vip|channel|admin|support|send|transfer|after|done|note|create|register|open|link|http|https|am|pm)\b',
+    re.I
+)
+
+
+def _has_crypto_address(line):
+    if not line:
+        return False
+    if _ETH_ADDR_RE.search(line) or _TON_ADDR_RE.search(line) or _LTC_ADDR_RE.search(line) or _IBAN_RE.search(line):
+        return True
+    for m in _BTC_ADDR_RE.finditer(line):
+        tok = m.group(0)
+        if any(c.isdigit() for c in tok):
+            return True
+    for m in _TRON_ADDR_RE.finditer(line):
+        tok = m.group(0)
+        if any(c.isdigit() for c in tok):
+            return True
+    if _CRYPTO_LABEL_RE.search(line):
+        for m in _BASE58_CANDIDATE_RE.finditer(line):
+            tok = m.group(0)
+            if any(c.isdigit() for c in tok) and any(c.isupper() for c in tok) and any(c.islower() for c in tok):
+                return True
+    return False
+
+
+def _has_url_or_mention(line):
+    low = (line or "").lower()
+    return ("http://" in low or "https://" in low or "t.me/" in low or bool(re.search(r'(?<!\w)@[A-Za-z0-9_]{3,}', line or "")))
+
+
+def _extract_account_digit_groups(line):
+    clean = re.sub(r'\b\d{1,2}:\d{2}(?:\s*[ap]m)?\b', ' ', line or '', flags=re.I)
+    clean = re.sub(r'(?:whatsapp|call|hotline|phone|tel|contact)\s*[:\-–👉➡]?\s*\+?(?:\d[\s\-\(\)]?){7,16}', ' ', clean, flags=re.I)
+    clean = re.sub(r'\+\d{1,3}(?:[\s\-]?\d){7,14}', ' ', clean)
+    if re.search(r'\d+,\d{3}', clean):
+        return []
+    matches = []
+    for m in re.finditer(r'(?<![\d-])(?:\d[\s\-]?){8,18}(?!\d)', clean):
+        digits = re.sub(r'\D', '', m.group(0))
+        if 8 <= len(digits) <= 18:
+            matches.append(digits)
+    return matches
+
+
+def _is_account_number_line(line):
+    stripped = (line or "").strip()
+    if not stripped or _has_url_or_mention(stripped):
+        return False
+    if re.search(r'(?:whatsapp|call|hotline|phone|tel|contact)\s*[:\-–👉➡]|\+\d{1,3}[\s\-]', stripped, re.I):
+        return False
+    if _NON_NAME_WORD_RE.search(stripped) and not _PAYMENT_FIELD_LABEL_RE.search(stripped):
+        return False
+    groups = _extract_account_digit_groups(stripped)
+    if not groups:
+        return False
+    word_count = len(stripped.split())
+    return word_count <= 5
+
+
+def _is_provider_payment_line(line):
+    stripped = (line or "").strip()
+    if not stripped:
+        return False
+    if not _KNOWN_PROVIDER_RE.search(stripped):
+        return False
+    digits = _extract_account_digit_groups(stripped)
+    if digits:
+        return True
+    if re.search(r'[:=\-–👉➡$@]|paypal\.me/', stripped, re.I):
+        return True
+    if any(p in stripped for p in ('!', '?')):
+        return False
+    # Short standalone bank/provider line (e.g. "Opay", "Access Bank")
+    return len(stripped.split()) <= 4 and not _has_url_or_mention(stripped)
+
+
+def _is_strong_payment_line(line):
+    stripped = (line or "").strip()
+    if not stripped:
+        return False
+    if _has_crypto_address(stripped):
+        return True
+    if _ACCT_NON_PAYMENT_PHRASE_RE.search(stripped) and not _extract_account_digit_groups(stripped):
+        return False
+    if _PAYMENT_FIELD_LABEL_RE.search(stripped):
+        return True
+    if _KNOWN_PROVIDER_RE.search(stripped):
+        if _extract_account_digit_groups(stripped) or re.search(r'[:=\-–👉➡$@]|paypal\.me/', stripped, re.I):
+            return True
+    if _CRYPTO_LABEL_RE.search(stripped) and (
+        re.search(r'[:=\-–👉➡]\s*[A-Za-z0-9]{6,}', stripped)
+        or _extract_account_digit_groups(stripped)
+    ):
+        return True
+    return False
+
+
+def _is_payment_header_or_provider(line):
+    stripped = (line or "").strip()
+    if not stripped or _has_url_or_mention(stripped):
+        return False
+    if _ACCT_NON_PAYMENT_PHRASE_RE.search(stripped):
+        return False
+    if _is_provider_payment_line(stripped):
+        return True
+    if len(stripped.split()) <= 7 and _PAYMENT_HEADER_RE.search(stripped) and _HEADER_CUE_RE.search(stripped):
+        return True
+    if len(stripped.split()) <= 4 and _CRYPTO_LABEL_RE.search(stripped) and (':' in stripped or len(stripped.split()) <= 3):
+        return True
+    return False
+
+
+def _is_account_name_continuation(line):
+    stripped = (line or "").strip()
+    if not stripped or _has_url_or_mention(stripped):
+        return False
+    if any(ch in stripped for ch in ('?', '!', 'http', '@', '$', '₦')):
+        return False
+    if _NON_NAME_WORD_RE.search(stripped):
+        return False
+    cleaned = re.sub(r'^(?:account\s*name|acct\s*name|name|holder)\s*[:=\-–👉➡]*\s*', '', stripped, flags=re.I).strip()
+    words = [w for w in re.split(r'\s+', cleaned) if w]
+    if not (1 <= len(words) <= 5):
+        return False
+    alpha_chars = sum(1 for c in cleaned if c.isalpha())
+    digit_chars = sum(1 for c in cleaned if c.isdigit())
+    return alpha_chars >= 4 and digit_chars == 0
+
+
+def _peek_next_nonempty(lines, start_idx, max_blank_skip=1):
+    blanks = 0
+    j = start_idx
+    while j < len(lines):
+        if lines[j].strip():
+            return j, lines[j]
+        blanks += 1
+        if blanks > max_blank_skip:
+            return None, ""
+        j += 1
+    return None, ""
+
+
+def process_payment_details(text, user_data):
+    """Detect contiguous bank/account/crypto blocks and strip or replace them cleanly."""
+    if not text or not isinstance(user_data, dict):
+        return text
+
+    lines = text.splitlines()
+    blocks = []
+    i = 0
+    n = len(lines)
+
+    while i < n:
+        line = lines[i]
+        stripped = line.strip()
+        if not stripped:
+            i += 1
+            continue
+
+        starts_block = _is_strong_payment_line(stripped)
+        if not starts_block and _is_payment_header_or_provider(stripped):
+            nxt_idx, nxt_line = _peek_next_nonempty(lines, i + 1, max_blank_skip=1)
+            if nxt_line and (
+                _is_strong_payment_line(nxt_line)
+                or _is_account_number_line(nxt_line)
+                or _is_provider_payment_line(nxt_line)
+            ):
+                starts_block = True
+
+        if not starts_block:
+            i += 1
+            continue
+
+        block_start = i
+        block_end = i
+        j = i + 1
+        while j < n:
+            cur = lines[j].strip()
+            if not cur:
+                nxt_idx, nxt_line = _peek_next_nonempty(lines, j + 1, max_blank_skip=0)
+                if nxt_line and (_is_strong_payment_line(nxt_line) or _is_account_number_line(nxt_line) or _is_provider_payment_line(nxt_line)):
+                    block_end = nxt_idx
+                    j = nxt_idx + 1
+                    continue
+                break
+
+            if _has_url_or_mention(cur) and not _is_strong_payment_line(cur):
+                break
+
+            if (
+                _is_strong_payment_line(cur)
+                or _is_account_number_line(cur)
+                or _is_payment_header_or_provider(cur)
+                or _is_account_name_continuation(cur)
+            ):
+                block_end = j
+                j += 1
+                continue
+            break
+
+        if blocks and (block_start - blocks[-1][1] <= 2) and all(not lines[k].strip() for k in range(blocks[-1][1] + 1, block_start)):
+            blocks[-1] = (blocks[-1][0], block_end)
+        else:
+            blocks.append((block_start, block_end))
+        i = block_end + 1
+
+    if not blocks:
+        return text
+
+    mode = str(user_data.get("payment_details_mode") or "strip").strip().lower()
+    replacement_text = str(user_data.get("payment_replacement_text") or "").strip()
+    use_replace = (mode == "replace" and bool(replacement_text))
+
+    out_lines = []
+    cursor = 0
+    replaced_once = False
+    for b_start, b_end in blocks:
+        out_lines.extend(lines[cursor:b_start])
+        if use_replace and not replaced_once:
+            out_lines.extend(replacement_text.splitlines())
+            replaced_once = True
+        cursor = b_end + 1
+    out_lines.extend(lines[cursor:])
+
+    result = "\n".join(out_lines)
+    result = re.sub(r'\n{3,}', '\n\n', result).strip()
+    return result
 
 
 

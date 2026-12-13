@@ -78,6 +78,9 @@ def get_user_data(chat_id, force_refresh=False):
         "exclude_link_keywords": "",
         "link_rules": [],
         "replace_all_usernames_with": "",
+        "strip_payment_details": False,
+        "payment_details_mode": "strip",
+        "payment_replacement_text": "",
         "is_active": True
     }
     
@@ -335,11 +338,19 @@ FEATURE_CATALOG = [
     },
     {
         "key": "settings",
-        "label": "Anti-Ban Delay, Anti-Payment & Voice Filter",
+        "label": "Anti-Ban Delay, Account Strip/Replace & Voice Filter",
         "bot_cmd": "/settings",
         "default_title": "Safety Filters & Anti-Ban Switches",
-        "default_msg": "Enable Smart Delay, automatic Crypto/Bank Payment Stripper, and Audio/Voice Note filtering.",
+        "default_msg": "Enable Smart Delay, smart Account/Crypto Strip & Replace, and Audio/Voice Note filtering.",
         "default_btn": "Open Filters & Switches",
+    },
+    {
+        "key": "payment",
+        "label": "Account Details (Strip or Replace)",
+        "bot_cmd": "/payment",
+        "default_title": "Smart Account Details Strip & Replace",
+        "default_msg": "Automatically remove competitor bank accounts & crypto wallets — or replace them directly with your own account details!",
+        "default_btn": "Open Account Details",
     },
     {
         "key": "signals",

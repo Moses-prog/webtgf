@@ -212,6 +212,36 @@ def _format_signals_menu(user_data):
     return text, buttons
 
 
+def _format_payment_menu(user_data):
+    """Build Account Strip & Replace menu text + buttons."""
+    enabled = bool(user_data.get("strip_payment_details", False))
+    mode = str(user_data.get("payment_details_mode") or "strip").strip().lower()
+    rep_text = str(user_data.get("payment_replacement_text") or "").strip()
+
+    if not enabled:
+        status_line = "🔴 OFF (Accounts left untouched)"
+    elif mode == "replace" and rep_text:
+        status_line = "🔄 REPLACE (Swapping competitor accounts with yours)"
+    else:
+        status_line = "🧹 SMART STRIP (Deleting competitor accounts & wallets)"
+
+    rep_preview = rep_text if rep_text else "(none saved yet)"
+    text = (
+        f"**💵 Account Details (Smart Strip & Replace)**\n\n"
+        f"**Current Mode:** {status_line}\n\n"
+        f"**Your Replacement Account Text:**\n`{rep_preview}`\n\n"
+        f"💡 **How it works:**\n"
+        f"Automatically catches whole multi-line bank blocks (Bank, Account Number, Name, Opay/Kuda/Access/IBAN, etc.) AND crypto wallets (BTC, ETH, USDT TRC20, TON) — while leaving normal text like *create an account* untouched.\n\n"
+        f"👉 **To REPLACE accounts with yours:** just reply right now with your bank/wallet details (multi-line works!), or use the buttons below."
+    )
+    buttons = [
+        [Button.inline("🧹 Smart Strip (Remove)", b"payment_mode_strip"), Button.inline("🔄 Use Replace Mode", b"payment_mode_replace")],
+        [Button.inline("🔴 Turn OFF", b"payment_mode_off"), Button.inline("🗑 Clear Saved Text", b"payment_clear_rep")],
+        [Button.inline("🔙 Back to Settings", b"menu_settings")],
+    ]
+    return text, buttons
+
+
 def _get_instructions_menu():
     """Return shared top-level How To Use text and 6 topic buttons."""
     text = (
@@ -259,6 +289,12 @@ async def open_feature_in_bot(event, chat_id, feature_key, respond_mode=True):
         "del": "deletion",
         "filters": "settings",
         "filter": "settings",
+        "payment": "payment",
+        "payments": "payment",
+        "account": "payment",
+        "accounts": "payment",
+        "bank": "payment",
+        "strip": "payment",
         "howto": "instructions",
         "help": "instructions",
         "guide": "instructions",
@@ -443,18 +479,28 @@ async def open_feature_in_bot(event, chat_id, feature_key, respond_mode=True):
         )
         return
 
+    if key == "payment":
+        user_states[chat_id] = "waiting_for_payment_replace"
+        txt, btns = _format_payment_menu(user_data)
+        await reply(txt, btns)
+        return
+
     if key == "settings":
         d_status = "✅ ON" if user_data.get("smart_delay_enabled", False) else "❌ OFF"
-        s_status = "✅ ON" if user_data.get("strip_payment_details", False) else "❌ OFF"
+        strip_on = bool(user_data.get("strip_payment_details", False))
+        pay_mode = str(user_data.get("payment_details_mode") or "strip").lower()
+        pay_rep = bool(str(user_data.get("payment_replacement_text") or "").strip())
+        s_status = "❌ OFF" if not strip_on else ("🔄 REPLACE" if (pay_mode == "replace" and pay_rep) else "🧹 STRIP ON")
         v_status = "✅ ON" if user_data.get("disable_voicenotes", False) else "❌ OFF"
         await reply(
             f"⚙️ **Advanced Settings Panel**\n\n"
             f"**1. Smart Delay (Anti-Ban):** {d_status}\n"
-            f"**2. Anti-Payment Stripper:** {s_status}\n"
+            f"**2. Account Strip / Replace:** {s_status}\n"
             f"**3. Skip Audio & Voice Notes:** {v_status}",
             [
                 [Button.inline(f"Smart Delay [PRO 💎]: {d_status}", b"toggle_smart_delay")],
-                [Button.inline(f"Anti-Payment Stripper [PRO 💎]: {s_status}", b"toggle_anti_payment")],
+                [Button.inline(f"Account Stripper: {s_status}", b"toggle_anti_payment")],
+                [Button.inline("💵 Replace / Edit Account Details", b"menu_payment")],
                 [Button.inline(f"Skip Audio/Voice [PRO 💎]: {v_status}", b"toggle_skip_voice")],
                 [Button.inline("🔙 Back", b"back")]
             ]
@@ -548,7 +594,7 @@ async def feature_cmd_handler(event):
     if not arg:
         await event.respond(
             "🧭 **Available Bot Feature Commands:**\n\n"
-            "`/links` • `/signals` • `/words` • `/sources`\n"
+            "`/links` • `/signals` • `/payment` • `/words` • `/sources`\n"
             "`/targets` • `/cta` • `/image` • `/video`\n"
             "`/drip` • `/sleep` • `/deletion` • `/settings` • `/guide`",
             buttons=get_main_keyboard(chat_id)
@@ -557,7 +603,7 @@ async def feature_cmd_handler(event):
     await open_feature_in_bot(event, chat_id, arg, respond_mode=True)
 
 
-@bot.on(events.NewMessage(pattern=r'^/(links|signals|mines|words|sources|targets|cta|image|video|drip|sleep|deletion|settings|guide|howto)(?:@\w+)?$'))
+@bot.on(events.NewMessage(pattern=r'^/(links|signals|mines|payment|account|words|sources|targets|cta|image|video|drip|sleep|deletion|settings|guide|howto)(?:@\w+)?$'))
 async def direct_feature_slash_handler(event):
     chat_id = event.chat_id
     if not is_tenant(chat_id):
@@ -1119,12 +1165,12 @@ async def callback(event):
             text = (
                 "⚙️ **Step 6: Safety Switches & Quick Bot Shortcuts**\n\n"
                 "• **⏱ Anti-Ban Delay (`/settings` PRO):** Waits a short random 1–3 minutes before posting so your Telegram account looks natural and stays safe.\n"
-                "• **💵 Hide Wallet / Bank Info (`/settings` PRO):** Automatically removes crypto wallet addresses and bank account numbers from copied posts.\n"
+                "• **💵 Hide or Replace Account Info (`/payment`, `/settings`):** Automatically removes multi-line bank accounts & crypto wallets — or swaps them directly with your own details!\n"
                 "• **🎙 Skip Voice Notes (`/settings` PRO):** Ignores incoming audio/voice messages.\n"
                 "• **🚫 Works on Locked Channels:** Can copy posts even if saving/forwarding is turned off (up to 25MB).\n"
                 "• **📤 Copy One Post Manually:** Whenever you aren't inside a menu, just forward any message (or paste its `t.me/...` link) to grab its text and media.\n\n"
                 "**Quick Bot Shortcuts (Just Type Any):**\n"
-                "`/links` `/signals` `/words` `/sources` `/targets` `/cta` `/image` `/video` `/drip` `/sleep` `/deletion` `/settings` `/guide`\n"
+                "`/links` `/signals` `/payment` `/words` `/sources` `/targets` `/cta` `/image` `/video` `/drip` `/sleep` `/deletion` `/settings` `/guide`\n"
                 "*(Tip: In any Telegram chat, type `@wprelaybot pause` or `@wprelaybot resume` to pause or resume!)*"
             )
             buttons = [
@@ -1132,6 +1178,36 @@ async def callback(event):
                 [Button.inline("🔙 Back to Guide", b"menu_instructions")]
             ]
             await event.edit(text, buttons=buttons)
+            return
+
+        elif data in ("menu_payment", "payment_mode_strip", "payment_mode_replace", "payment_mode_off", "payment_clear_rep"):
+            user_data = get_user_data(chat_id)
+            if data == "payment_mode_strip":
+                user_data["strip_payment_details"] = True
+                user_data["payment_details_mode"] = "strip"
+                save_user_data(chat_id, user_data)
+                await event.answer("🧹 Smart Strip mode activated!", alert=True)
+            elif data == "payment_mode_replace":
+                if not str(user_data.get("payment_replacement_text") or "").strip():
+                    user_states[chat_id] = "waiting_for_payment_replace"
+                    await event.answer("Reply with your replacement account details first!", alert=True)
+                else:
+                    user_data["strip_payment_details"] = True
+                    user_data["payment_details_mode"] = "replace"
+                    save_user_data(chat_id, user_data)
+                    await event.answer("🔄 Replace Account Details activated!", alert=True)
+            elif data == "payment_mode_off":
+                user_data["strip_payment_details"] = False
+                save_user_data(chat_id, user_data)
+                await event.answer("🔴 Account Details protection turned OFF.", alert=True)
+            elif data == "payment_clear_rep":
+                user_data["payment_replacement_text"] = ""
+                user_data["payment_details_mode"] = "strip"
+                save_user_data(chat_id, user_data)
+                await event.answer("🗑 Saved replacement text cleared.", alert=True)
+            user_states[chat_id] = "waiting_for_payment_replace"
+            txt, btns = _format_payment_menu(user_data)
+            await event.edit(txt, buttons=btns)
             return
 
         elif data in ("menu_settings", "toggle_smart_delay", "toggle_anti_payment", "toggle_skip_voice"):
@@ -1147,7 +1223,7 @@ async def callback(event):
                 user_data["strip_payment_details"] = not user_data.get("strip_payment_details", False)
                 save_user_data(chat_id, user_data)
                 status = "✅ ON" if user_data["strip_payment_details"] else "❌ OFF"
-                await event.answer(f"Anti-Payment Stripper turned {status}!", alert=True)
+                await event.answer(f"Account Strip / Replace turned {status}!", alert=True)
                 
             elif data == "toggle_skip_voice":
                 user_data["disable_voicenotes"] = not user_data.get("disable_voicenotes", False)
@@ -1157,10 +1233,12 @@ async def callback(event):
                 
             delay_enabled = user_data.get("smart_delay_enabled", False)
             strip_enabled = user_data.get("strip_payment_details", False)
+            pay_mode = str(user_data.get("payment_details_mode") or "strip").lower()
+            pay_rep = bool(str(user_data.get("payment_replacement_text") or "").strip())
             voice_enabled = user_data.get("disable_voicenotes", False)
             
             d_status = "✅ ON" if delay_enabled else "❌ OFF"
-            s_status = "✅ ON" if strip_enabled else "❌ OFF"
+            s_status = "❌ OFF" if not strip_enabled else ("🔄 REPLACE" if (pay_mode == "replace" and pay_rep) else "🧹 STRIP ON")
             v_status = "✅ ON" if voice_enabled else "❌ OFF"
             
             text = (
@@ -1168,9 +1246,9 @@ async def callback(event):
                 "**1. Smart Delay (Anti-Ban)**\n"
                 "If enabled, the bot will wait 1 to 3 minutes before forwarding, making it look like a real human.\n"
                 f"Current Status: {d_status}\n\n"
-                "**2. Anti-Payment Stripper**\n"
-                "If enabled, the bot will automatically delete any Crypto addresses (BTC, ETH, USDT) and Bank Account numbers from the text before forwarding.\n"
-                f"Current Status: {s_status}\n\n"
+                "**2. Account Details (Smart Strip & Replace)**\n"
+                "If enabled, automatically strips multi-line bank accounts & crypto wallets — or replaces them with your own details.\n"
+                f"Current Mode: {s_status}\n\n"
                 "**3. Skip Audio & Voice Notes**\n"
                 "If enabled, the bot will drop any music files or voice notes instead of forwarding them.\n"
                 f"Current Status: {v_status}"
@@ -1178,7 +1256,8 @@ async def callback(event):
             
             buttons = [
                 [Button.inline(f"Smart Delay [PRO 💎]: {d_status}", b"toggle_smart_delay")],
-                [Button.inline(f"Anti-Payment Stripper [PRO 💎]: {s_status}", b"toggle_anti_payment")],
+                [Button.inline(f"Account Stripper: {s_status}", b"toggle_anti_payment")],
+                [Button.inline("💵 Replace / Edit Account Details", b"menu_payment")],
                 [Button.inline(f"Skip Audio/Voice [PRO 💎]: {v_status}", b"toggle_skip_voice")],
                 [Button.inline("🔙 Back", b"back")]
             ]
@@ -2798,6 +2877,44 @@ async def text_handler(event):
             "❌ Send **1 or more photos** directly, paste **image URLs**, or reply with `ON`, `OFF`, `MODE=random`, `MODE=sequence`, `KEYWORDS=...`, `CLEAR`, or `DONE`.",
             buttons=done_btn
         )
+        return
+    elif state == "waiting_for_payment_replace":
+        user_data = get_user_data(chat_id)
+        txt_clean = text.strip()
+        upper_clean = txt_clean.upper()
+        back_btns = [[Button.inline("⚙️ Back to Settings", b"menu_settings")], [Button.inline("🏠 Main Menu", b"back")]]
+        if upper_clean == "CLEAR":
+            user_data["payment_replacement_text"] = ""
+            user_data["payment_details_mode"] = "strip"
+            save_user_data(chat_id, user_data)
+            user_states[chat_id] = None
+            await event.respond("🗑 Replacement account details cleared (Smart Strip remains active if ON).", buttons=back_btns)
+            return
+        if upper_clean == "OFF":
+            user_data["strip_payment_details"] = False
+            save_user_data(chat_id, user_data)
+            user_states[chat_id] = None
+            await event.respond("🔴 Account Details Strip & Replace turned **OFF**.", buttons=back_btns)
+            return
+        if upper_clean == "STRIP":
+            user_data["strip_payment_details"] = True
+            user_data["payment_details_mode"] = "strip"
+            save_user_data(chat_id, user_data)
+            user_states[chat_id] = None
+            await event.respond("🧹 Switched to **Smart Strip** mode (competitor accounts will be removed).", buttons=back_btns)
+            return
+        if txt_clean:
+            user_data["payment_replacement_text"] = txt_clean[:1200]
+            user_data["payment_details_mode"] = "replace"
+            user_data["strip_payment_details"] = True
+            save_user_data(chat_id, user_data)
+            user_states[chat_id] = None
+            await event.respond(
+                f"✅ **Account Replacement Saved & Activated!**\n\nAny detected bank account or crypto wallet block will now be replaced cleanly with:\n`{txt_clean[:600]}`",
+                buttons=back_btns
+            )
+            return
+        await event.respond("❌ Reply with your replacement bank/crypto details, or `STRIP`, `OFF`, `CLEAR`.")
         return
     elif state == "waiting_for_video":
         user_data = get_user_data(chat_id)

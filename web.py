@@ -584,6 +584,27 @@ HTML_TEMPLATE = """
                         </div>
                         {% endif %}
                     </div>
+
+                    <div class="mt-6 pt-6 border-t border-gray-300/50">
+                        <input type="hidden" name="payment_section_present" value="1">
+                        <label class="block text-sm font-bold text-gray-800 mb-1"><i class="fa-solid fa-wallet mr-1 text-indigo-600"></i> Account Details Protection (Strip or Replace)</label>
+                        <p class="text-xs text-gray-500 mb-3">Automatically catches multi-line bank accounts (Bank, Account Number, Account Name, Opay/Kuda/Access/IBAN, etc.) and crypto wallets while leaving regular <i>"create an account"</i> text untouched.</p>
+                        {% set _pay_mode = 'off' if not json_data.get('strip_payment_details', False) else ('replace' if json_data.get('payment_details_mode') == 'replace' and json_data.get('payment_replacement_text') else 'strip') %}
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-600 mb-1">Action When Account Details Are Found:</label>
+                                <select name="payment_action" class="w-full neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm">
+                                    <option value="off" {% if _pay_mode == 'off' %}selected{% endif %}>Off (Do not change)</option>
+                                    <option value="strip" {% if _pay_mode == 'strip' %}selected{% endif %}>Smart Strip (Remove competitor accounts)</option>
+                                    <option value="replace" {% if _pay_mode == 'replace' %}selected{% endif %}>Replace With My Account Details</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-600 mb-1">Your Replacement Account Details (Used in Replace mode):</label>
+                                <textarea name="payment_replacement_text" rows="3" placeholder="Bank: Opay&#10;Account Number: 8012345678&#10;Account Name: My Name" class="w-full neumorphic-inset px-4 py-2.5 rounded-xl outline-none text-gray-700 text-sm">{{ json_data.get('payment_replacement_text', '') }}</textarea>
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- 3. DICTIONARY -->
@@ -1136,6 +1157,19 @@ def update_tenant():
         user_data['signal_images'] = kept_imgs
         if (uploaded_recs or url_recs) and kept_imgs:
             user_data['signal_image_enabled'] = True
+
+    if request.form.get('payment_section_present') == '1':
+        pay_act = request.form.get('payment_action', 'off').strip().lower()
+        rep_txt = request.form.get('payment_replacement_text', '').strip()[:1200]
+        user_data['payment_replacement_text'] = rep_txt
+        if pay_act == 'replace' and rep_txt:
+            user_data['strip_payment_details'] = True
+            user_data['payment_details_mode'] = 'replace'
+        elif pay_act in ('strip', 'replace'):
+            user_data['strip_payment_details'] = True
+            user_data['payment_details_mode'] = 'strip'
+        else:
+            user_data['strip_payment_details'] = False
 
     save_user_data(chat_id, user_data)
         
@@ -2720,6 +2754,8 @@ def api_user_status():
         "mirror_delete": user_data.get('mirror_delete', False),
         "auto_delete_limit": user_data.get('auto_delete_limit', 0),
         "strip_payment_details": user_data.get('strip_payment_details', False),
+        "payment_details_mode": user_data.get('payment_details_mode', 'strip'),
+        "payment_replacement_text": user_data.get('payment_replacement_text', ''),
         "disable_voicenotes": user_data.get('disable_voicenotes', False),
         "whats_new": whats_new,
         "feature_catalog": FEATURE_CATALOG,
@@ -2826,6 +2862,43 @@ def api_toggle_setting():
     user_data[key] = bool(val)
     save_user_data(user_id, user_data)
     return jsonify({"success": True, "val": bool(val)})
+
+
+@app.route('/api/save_payment_settings', methods=['POST'])
+def api_save_payment_settings():
+    data = request.get_json(silent=True) or {}
+    requested_user = data.get('user_id')
+    user_id, err = check_permission(requested_user)
+    if err:
+        return err
+
+    mode = str(data.get('mode') or data.get('action') or 'strip').strip().lower()
+    if mode not in ('off', 'strip', 'replace'):
+        return jsonify({"error": "Invalid mode"}), 400
+    replacement_text = str(data.get('replacement_text') or '').strip()[:1200]
+    if mode == 'replace' and not replacement_text:
+        return jsonify({"error": "Enter your replacement account or wallet details first."}), 400
+
+    from database_manager import get_user_data, save_user_data
+    user_data = get_user_data(user_id)
+    if 'replacement_text' in data:
+        user_data['payment_replacement_text'] = replacement_text
+    if mode == 'off':
+        user_data['strip_payment_details'] = False
+    elif mode == 'replace':
+        user_data['strip_payment_details'] = True
+        user_data['payment_details_mode'] = 'replace'
+    else:
+        user_data['strip_payment_details'] = True
+        user_data['payment_details_mode'] = 'strip'
+
+    save_user_data(user_id, user_data)
+    return jsonify({
+        "success": True,
+        "strip_payment_details": bool(user_data.get('strip_payment_details', False)),
+        "payment_details_mode": user_data.get('payment_details_mode', 'strip'),
+        "payment_replacement_text": user_data.get('payment_replacement_text', ''),
+    })
 
 @app.route('/api/save_branding', methods=['POST'])
 def api_save_branding():

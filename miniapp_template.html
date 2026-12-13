@@ -846,16 +846,19 @@
             </label>
         </div>
 
-        <div class="list-item" onclick="document.getElementById('toggle-strip').click()">
+        <div class="list-item" onclick="openModal('payment')">
             <div class="icon-box"><svg viewBox="0 0 24 24"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect><line x1="1" y1="10" x2="23" y2="10"></line></svg></div>
             <div class="item-text">
-                <div class="item-title">Strip Payment Details</div>
-                <div class="item-subtitle">Automatically strip bank details & crypto wallets</div>
+                <div class="item-title">Account Details (Strip / Replace)</div>
+                <div class="item-subtitle" id="sub-payment">Strip or replace bank details &amp; crypto wallets</div>
             </div>
-            <label class="switch" onclick="event.stopPropagation()">
-                <input type="checkbox" id="toggle-strip" onchange="toggleSetting('strip_payment_details', this.checked)">
-                <span class="slider"></span>
-            </label>
+            <div class="item-right" style="gap:6px;">
+                <span class="chip off" id="chip-payment">OFF</span>
+                <label class="switch" onclick="event.stopPropagation()">
+                    <input type="checkbox" id="toggle-strip" onchange="toggleSetting('strip_payment_details', this.checked)">
+                    <span class="slider"></span>
+                </label>
+            </div>
         </div>
 
         <div class="list-item" onclick="document.getElementById('toggle-voice').click()">
@@ -1789,7 +1792,8 @@
                     { key: 'drip', label: 'Drip Posting Pacer', bot_cmd: '/drip', default_title: 'Drip Posting Pacer', default_msg: 'Space forwarded posts cleanly on a delay.', default_btn: 'Open Drip Pacer' },
                     { key: 'sleep', label: 'Sleep Mode', bot_cmd: '/sleep', default_title: 'Sleep Mode', default_msg: 'Pause forwarding during quiet night hours.', default_btn: 'Open Sleep Mode' },
                     { key: 'deletion', label: 'Deletion Suite', bot_cmd: '/deletion', default_title: 'Deletion Suite', default_msg: 'Mirror deletions and keep only the latest N posts.', default_btn: 'Open Deletion Suite' },
-                    { key: 'settings', label: 'Filters & Anti-Ban Switches', bot_cmd: '/settings', default_title: 'Safety Filters', default_msg: 'Enable Smart Delay, Payment Stripper, and Voice Filter.', default_btn: 'Open Filters' },
+                    { key: 'settings', label: 'Filters & Anti-Ban Switches', bot_cmd: '/settings', default_title: 'Safety Filters', default_msg: 'Enable Smart Delay, Account Strip/Replace, and Voice Filter.', default_btn: 'Open Filters' },
+                    { key: 'payment', label: 'Account Details (Strip or Replace)', bot_cmd: '/payment', default_title: 'Smart Account Strip & Replace', default_msg: 'Automatically remove competitor bank accounts & crypto wallets — or replace them directly with your own account details!', default_btn: 'Open Account Details' },
                     { key: 'signals', label: 'Mines Signal Multi-Image Replacer', bot_cmd: '/signals', default_title: 'Mines Signal Multi-Image Pool', default_msg: 'Upload multiple winning Mines board photos. Whenever a Mines signal post arrives, WP Relay replaces its photo automatically!', default_btn: 'Open Mines Signal Images' },
                     { key: 'instructions', label: 'How to Use Guide', bot_cmd: '/guide', default_title: 'Updated Bot Guide', default_msg: 'Read the complete step-by-step WP Relay guide.', default_btn: 'Open Guide' }
                 ];
@@ -3310,6 +3314,7 @@
                 document.getElementById('toggle-voice').checked = !!data.disable_voicenotes;
                 document.getElementById('toggle-smart-delay').checked = !!data.smart_delay_enabled;
                 document.getElementById('toggle-mirror-delete').checked = !!data.mirror_delete;
+                updatePaymentSummaryUI(data);
 
                 // Update What's New row and auto-open modal on unseen active release
                 updateWhatsNewEntryUI(data.whats_new);
@@ -3421,6 +3426,11 @@
                 subEl.innerText = 'Automatically delete oldest posts to maintain a fixed count.';
                 customBody.style.display = 'block';
                 renderAutoDeleteCustomModal();
+            } else if (type === 'payment') {
+                titleEl.innerText = 'Account Details (Strip / Replace)';
+                subEl.innerText = 'Remove competitor bank accounts & wallets, or swap in yours.';
+                customBody.style.display = 'block';
+                renderPaymentCustomModal();
             } else if (type === 'instructions') {
                 titleEl.innerText = 'WP Relay How-To Guide';
                 subEl.innerText = 'Complete guide for all features & bot shortcuts.';
@@ -3595,6 +3605,9 @@
                     return;
                 }
                 currentUserData[key] = val;
+                if (key === 'strip_payment_details') {
+                    updatePaymentSummaryUI(currentUserData);
+                }
             } catch(e) { tg.showAlert("Network error"); }
         }
 
@@ -4268,6 +4281,97 @@
             } catch(e) { tg.showAlert("Network error"); }
         }
 
+        function updatePaymentSummaryUI(data) {
+            const subEl = document.getElementById('sub-payment');
+            const chipEl = document.getElementById('chip-payment');
+            const chkEl = document.getElementById('toggle-strip');
+            const enabled = !!data?.strip_payment_details;
+            const mode = String(data?.payment_details_mode || 'strip').toLowerCase();
+            const rep = String(data?.payment_replacement_text || '').trim();
+            if (chkEl) chkEl.checked = enabled;
+            if (!subEl || !chipEl) return;
+            if (!enabled) {
+                subEl.innerText = 'Tap to strip or replace bank details & wallets';
+                chipEl.innerText = 'OFF';
+                chipEl.className = 'chip off';
+            } else if (mode === 'replace' && rep) {
+                subEl.innerText = 'Replacing competitor accounts with yours';
+                chipEl.innerText = 'REPLACE';
+                chipEl.className = 'chip active';
+            } else {
+                subEl.innerText = 'Smart-stripping bank accounts & crypto wallets';
+                chipEl.innerText = 'STRIP';
+                chipEl.className = 'chip active';
+            }
+        }
+
+        function renderPaymentCustomModal() {
+            const custom = document.getElementById('modal-custom-body');
+            const enabled = !!currentUserData.strip_payment_details;
+            const rep = currentUserData.payment_replacement_text || '';
+            const activeMode = !enabled ? 'off' : ((currentUserData.payment_details_mode === 'replace' && rep.trim()) ? 'replace' : 'strip');
+
+            custom.innerHTML = `
+                <div class="form-card" style="border: 1px solid rgba(99,102,241,0.35);">
+                    <div class="form-label" style="color:var(--accent);">Smart Detection (Multi-Line Ready)</div>
+                    <div class="form-hint" style="margin-bottom:0; line-height:1.5;">
+                        Automatically detects whole payment blocks (even when <b>Bank</b>, <b>Account Number</b>, and <b>Account Name</b> are on separate lines) as well as BTC, ETH, USDT TRC20, TON, IBAN, Opay, Kuda, Access, GTBank, Zenith, PayPal, CashApp &amp; Binance Pay — while leaving regular text like <i>"create an account"</i> untouched.
+                    </div>
+                </div>
+                <div class="form-card">
+                    <div class="form-label">What Should Happen When Account Details Are Found?</div>
+                    <select id="sel-payment-mode" class="form-input" style="margin-bottom:12px;" onchange="onPaymentModeChange()">
+                        <option value="off" ${activeMode === 'off' ? 'selected' : ''}>Off (Leave posts unchanged)</option>
+                        <option value="strip" ${activeMode === 'strip' ? 'selected' : ''}>Smart Strip (Delete competitor accounts)</option>
+                        <option value="replace" ${activeMode === 'replace' ? 'selected' : ''}>Replace With My Account Details</option>
+                    </select>
+                    <div id="wrap-payment-rep" style="${activeMode === 'replace' ? '' : 'opacity:0.75;'}">
+                        <div class="form-label">Your Replacement Account / Wallet Details</div>
+                        <div class="form-hint">Shown cleanly once in place of the detected competitor account block. Supports multiple lines.</div>
+                        <textarea id="inp-payment-rep" class="form-input" rows="4" style="min-height:92px; resize:vertical;" placeholder="Bank: Opay&#10;Account Number: 8012345678&#10;Account Name: My Name">${escapeHtml(rep)}</textarea>
+                    </div>
+                    <button type="button" class="btn-submit" onclick="savePaymentModal()">Save Account Settings</button>
+                </div>
+            `;
+        }
+
+        function onPaymentModeChange() {
+            const sel = document.getElementById('sel-payment-mode')?.value;
+            const wrap = document.getElementById('wrap-payment-rep');
+            if (wrap) wrap.style.opacity = (sel === 'replace') ? '1' : '0.75';
+        }
+
+        async function savePaymentModal() {
+            const mode = document.getElementById('sel-payment-mode')?.value || 'strip';
+            const repText = (document.getElementById('inp-payment-rep')?.value || '').trim();
+            if (mode === 'replace' && !repText) {
+                tg.showAlert("Type your replacement account or wallet details first.");
+                return;
+            }
+            try {
+                const res = await fetch('/api/save_payment_settings', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({
+                        user_id: getEffectiveUserId(),
+                        mode: mode,
+                        replacement_text: repText
+                    })
+                });
+                const d = await res.json();
+                if (d.success) {
+                    currentUserData.strip_payment_details = !!d.strip_payment_details;
+                    currentUserData.payment_details_mode = d.payment_details_mode;
+                    currentUserData.payment_replacement_text = d.payment_replacement_text;
+                    updatePaymentSummaryUI(currentUserData);
+                    tg.showAlert("Account details settings saved!");
+                    closeModal();
+                } else {
+                    tg.showAlert(d.error || "Failed to save settings");
+                }
+            } catch (e) { tg.showAlert("Network error"); }
+        }
+
         let activeWhatsNewObj = null;
         let isWhatsNewPreview = false;
 
@@ -4327,7 +4431,7 @@
 
         function navigateToFeature(featureKey) {
             const key = String(featureKey || 'links').trim().toLowerCase();
-            if (['sources', 'targets', 'replacements', 'links', 'signals', 'cta', 'image', 'video', 'watermark', 'drip', 'sleep', 'deletion', 'instructions'].includes(key)) {
+            if (['sources', 'targets', 'replacements', 'links', 'signals', 'cta', 'image', 'video', 'watermark', 'drip', 'sleep', 'deletion', 'payment', 'instructions'].includes(key)) {
                 openModal(key);
                 return;
             }
