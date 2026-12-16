@@ -299,7 +299,10 @@ _KNOWN_PROVIDER_RE = re.compile(
     r'gtbank|gtb|first\s*bank|firstbank|access\s*bank|zenith(?:\s*bank)?|uba|united\s*bank\s*for\s*africa|'
     r'fidelity(?:\s*bank)?|union\s*bank|sterling(?:\s*bank)?|wema(?:\s*bank)?|polaris(?:\s*bank)?|'
     r'keystone(?:\s*bank)?|stanbic(?:\s*ibtc)?|fcmb|ecobank|jaiz(?:\s*bank)?|providus(?:\s*bank)?|'
-    r'taj\s*bank|lotus\s*bank|vfd(?:\s*mfb)?|mtn\s*momo|telecel\s*cash|vodafone\s*cash|airteltigo|m-?pesa|'
+    r'taj\s*bank|tajbank|lotus\s*bank|vfd(?:\s*mfb)?|titan\s*trust|parallex|suntrust|premium\s*trust|'
+    r'optimus\s*bank|signature\s*bank|paga|nomba|paycom|rubies|sparkle|mintyn|monnify|quickteller|'
+    r'(?:[A-Za-z]+\s+){0,2}(?:mfb|microfinance(?:\s*bank)?)|'
+    r'mtn\s*momo|telecel\s*cash|vodafone\s*cash|airteltigo|m-?pesa|'
     r'paypal|cashapp|cash\s*app|zelle|venmo|skrill|neteller|revolut|wise\s*(?:bank|account|transfer|pay|id)|wise\.com|binance\s*pay|bybit\s*(?:id|uid|pay)'
     r')\b',
     re.I
@@ -351,9 +354,9 @@ def _extract_account_digit_groups(line):
     if re.search(r'\d+,\d{3}', clean):
         return []
     matches = []
-    for m in re.finditer(r'(?<![\d-])(?:\d[\s\-]?){8,18}(?!\d)', clean):
+    for m in re.finditer(r'(?<![\d-])(?:\d[\s\-]?){8,20}(?!\d)', clean):
         digits = re.sub(r'\D', '', m.group(0))
-        if 8 <= len(digits) <= 18:
+        if 8 <= len(digits) <= 20:
             matches.append(digits)
     return matches
 
@@ -456,6 +459,22 @@ def _peek_next_nonempty(lines, start_idx, max_blank_skip=1):
     return None, ""
 
 
+def _peek_window_nonempty(lines, start_idx, count=2, max_blank_skip=1):
+    items = []
+    blanks = 0
+    j = start_idx
+    while j < len(lines) and len(items) < count:
+        if lines[j].strip():
+            items.append((j, lines[j]))
+            blanks = 0
+        else:
+            blanks += 1
+            if blanks > max_blank_skip:
+                break
+        j += 1
+    return items
+
+
 def process_payment_details(text, user_data):
     """Detect contiguous bank/account/crypto blocks and strip or replace them cleanly."""
     if not text or not isinstance(user_data, dict):
@@ -474,14 +493,30 @@ def process_payment_details(text, user_data):
             continue
 
         starts_block = _is_strong_payment_line(stripped)
-        if not starts_block and _is_payment_header_or_provider(stripped):
-            nxt_idx, nxt_line = _peek_next_nonempty(lines, i + 1, max_blank_skip=1)
-            if nxt_line and (
-                _is_strong_payment_line(nxt_line)
-                or _is_account_number_line(nxt_line)
-                or _is_provider_payment_line(nxt_line)
-            ):
-                starts_block = True
+        if not starts_block:
+            win = _peek_window_nonempty(lines, i + 1, count=2, max_blank_skip=1)
+            win_texts = [t.strip() for _, t in win]
+            if _is_payment_header_or_provider(stripped):
+                if any(
+                    _is_strong_payment_line(wt)
+                    or _is_account_number_line(wt)
+                    or _is_provider_payment_line(wt)
+                    for wt in win_texts
+                ):
+                    starts_block = True
+            elif _is_account_number_line(stripped):
+                if any(
+                    _is_provider_payment_line(wt)
+                    or _is_strong_payment_line(wt)
+                    or _is_payment_header_or_provider(wt)
+                    for wt in win_texts
+                ):
+                    starts_block = True
+            elif _is_account_name_continuation(stripped) and len(win_texts) >= 2:
+                has_num = any(_is_account_number_line(wt) for wt in win_texts)
+                has_prov = any(_is_provider_payment_line(wt) or _is_strong_payment_line(wt) for wt in win_texts)
+                if has_num and has_prov:
+                    starts_block = True
 
         if not starts_block:
             i += 1
@@ -494,7 +529,11 @@ def process_payment_details(text, user_data):
             cur = lines[j].strip()
             if not cur:
                 nxt_idx, nxt_line = _peek_next_nonempty(lines, j + 1, max_blank_skip=0)
-                if nxt_line and (_is_strong_payment_line(nxt_line) or _is_account_number_line(nxt_line) or _is_provider_payment_line(nxt_line)):
+                if nxt_line and (
+                    _is_strong_payment_line(nxt_line)
+                    or _is_account_number_line(nxt_line)
+                    or _is_provider_payment_line(nxt_line)
+                ):
                     block_end = nxt_idx
                     j = nxt_idx + 1
                     continue
@@ -902,13 +941,33 @@ async def _do_execute_forward(message, chat_id, user_data):
             target_channels = [t.strip() for t in env_targets.split(",") if t.strip()]
     target_channels = [str(t).strip() for t in target_channels if str(t).strip()]
 
+    is_admin_tenant = (str(chat_id) == admin_id)
+    try:
+        toggles = (get_feature_toggles() or {}) if not is_admin_tenant else {}
+    except Exception:
+        toggles = {}
+
+    def _feat_open(key, default_open=True):
+        return is_admin_tenant or bool(toggles.get(key, default_open))
+
     # --- VOICE NOTE FILTER ---
-    if (getattr(msg, 'voice', None) or getattr(msg, 'audio', None)) and user_data.get('disable_voicenotes', False):
+    if _feat_open("voice_filter_unlocked", True) and (getattr(msg, 'voice', None) or getattr(msg, 'audio', None)) and user_data.get('disable_voicenotes', False):
         print(f"[Tenant {chat_id}] Message is a voice note or audio file. Skipping due to settings.")
         return
-    
+
+    apply_cfg = dict(user_data or {})
+    if not _feat_open("word_swap_unlocked", True):
+        apply_cfg["text_swaps"] = {}
+    if not _feat_open("link_rules_unlocked", True):
+        apply_cfg["replace_all_links_with"] = ""
+        apply_cfg["replace_all_usernames_with"] = ""
+        apply_cfg["exclude_link_keywords"] = ""
+        apply_cfg["link_rules"] = []
+    if not _feat_open("payment_strip_unlocked", True):
+        apply_cfg["strip_payment_details"] = False
+
     raw_msg_text = getattr(msg, 'text', '') or ''
-    modified_text = apply_rules(raw_msg_text, user_data)
+    modified_text = apply_rules(raw_msg_text, apply_cfg)
     media_to_send = getattr(msg, 'media', None)
     
     client = active_clients.get(chat_id)
@@ -923,7 +982,7 @@ async def _do_execute_forward(message, chat_id, user_data):
     is_video = getattr(message, 'video', None) is not None or (bool(doc) and doc_mime.startswith('video/'))
 
     signal_image_applied = False
-    if not is_video and is_mines_signal_post(raw_msg_text, modified_text, user_data):
+    if _feat_open("signal_images_unlocked", True) and not is_video and is_mines_signal_post(raw_msg_text, modified_text, user_data):
         selected_signal_media = select_signal_image_for_post(chat_id, user_data)
         if selected_signal_media:
             signal_image_applied = True
@@ -940,7 +999,7 @@ async def _do_execute_forward(message, chat_id, user_data):
 
     if not signal_image_applied and media_to_send:
         if is_photo:
-            is_enabled = user_data.get("image_override_enabled", True)
+            is_enabled = _feat_open("image_swap_unlocked", True) and user_data.get("image_override_enabled", True)
             if is_enabled and (user_data.get("image_swap_path", "").strip() or user_data.get("image_swap_url", "").strip()):
                 image_swap_path = user_data.get("image_swap_path", "").strip()
                 image_swap_url = user_data.get("image_swap_url", "").strip()
@@ -954,14 +1013,14 @@ async def _do_execute_forward(message, chat_id, user_data):
                         media_to_send = image_swap_path
                 elif image_swap_url:
                     media_to_send = image_swap_url
-            else:
+            elif _feat_open("ai_watermark_unlocked", False):
                 # If standard image override is OFF, process AI watermark if enabled
                 mode = user_data.get("ai_watermark_mode", "off")
                 if mode != "off":
                     media_to_send = await ai_process_image(client, message, chat_id, user_data)
                     
         elif is_video:
-            is_vid_enabled = user_data.get("video_override_enabled", True)
+            is_vid_enabled = _feat_open("video_swap_unlocked", True) and user_data.get("video_override_enabled", True)
             if is_vid_enabled and (user_data.get("video_swap_path", "").strip() or user_data.get("video_swap_url", "").strip()):
                 video_swap_path = user_data.get("video_swap_path", "").strip()
                 video_swap_url = user_data.get("video_swap_url", "").strip()
@@ -975,7 +1034,7 @@ async def _do_execute_forward(message, chat_id, user_data):
                 elif video_swap_url:
                     media_to_send = video_swap_url
     
-    smart_delay = user_data.get("smart_delay_enabled", False)
+    smart_delay = _feat_open("smart_delay_unlocked", True) and user_data.get("smart_delay_enabled", False)
     if smart_delay:
         delay_seconds = random.randint(60, 180)
         print(f"[Tenant {chat_id}] Smart Delay: Waiting {delay_seconds} seconds before forwarding...")

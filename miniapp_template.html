@@ -207,7 +207,7 @@
             border-radius: 12px;
             overflow: hidden;
             border: 1px solid var(--border-color);
-            max-width: calc(100% - 32px);
+            max-width: 100%;
         }
         .list-item {
             display: flex;
@@ -354,6 +354,16 @@
             background: var(--card-bg);
             color: var(--text-main);
             box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+        .segmented-control.admin-tabs {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 4px;
+        }
+        .segmented-control.admin-tabs .seg-btn {
+            padding: 8px 4px;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         /* Filter Pills for PRO Hub & Categories */
@@ -829,7 +839,7 @@
                 <div class="item-subtitle">Randomized delay to simulate human posting</div>
             </div>
             <label class="switch" onclick="event.stopPropagation()">
-                <input type="checkbox" id="toggle-smart-delay" onchange="toggleSetting('smart_delay_enabled', this.checked)">
+                <input type="checkbox" id="toggle-smart-delay" onchange="handleProtectedSwitch('smart_delay', 'smart_delay_enabled', this)">
                 <span class="slider"></span>
             </label>
         </div>
@@ -855,7 +865,7 @@
             <div class="item-right" style="gap:6px;">
                 <span class="chip off" id="chip-payment">OFF</span>
                 <label class="switch" onclick="event.stopPropagation()">
-                    <input type="checkbox" id="toggle-strip" onchange="toggleSetting('strip_payment_details', this.checked)">
+                    <input type="checkbox" id="toggle-strip" onchange="handleProtectedSwitch('payment', 'strip_payment_details', this)">
                     <span class="slider"></span>
                 </label>
             </div>
@@ -865,10 +875,10 @@
             <div class="icon-box"><svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg></div>
             <div class="item-text">
                 <div class="item-title">Block Audio & Voice Notes</div>
-                <div class="item-subtitle">Filter out audio messages and voice recordings</div>
+                <div class="item-subtitle" id="sub-voice">Filter out audio messages and voice recordings</div>
             </div>
             <label class="switch" onclick="event.stopPropagation()">
-                <input type="checkbox" id="toggle-voice" onchange="toggleSetting('disable_voicenotes', this.checked)">
+                <input type="checkbox" id="toggle-voice" onchange="handleProtectedSwitch('voice', 'disable_voicenotes', this)">
                 <span class="slider"></span>
             </label>
         </div>
@@ -1190,6 +1200,27 @@
             if (type === 'video' && toggles.video_swap_unlocked === false) {
                 return { ok: false, msg: "This feature is currently locked by the Admin." };
             }
+            if (type === 'image' && toggles.image_swap_unlocked === false) {
+                return { ok: false, msg: "This feature is currently locked by the Admin." };
+            }
+            if (type === 'signals' && toggles.signal_images_unlocked === false) {
+                return { ok: false, msg: "This feature is currently locked by the Admin." };
+            }
+            if (type === 'payment' && toggles.payment_strip_unlocked === false) {
+                return { ok: false, msg: "This feature is currently locked by the Admin." };
+            }
+            if (type === 'links' && toggles.link_rules_unlocked === false) {
+                return { ok: false, msg: "This feature is currently locked by the Admin." };
+            }
+            if (type === 'replacements' && toggles.word_swap_unlocked === false) {
+                return { ok: false, msg: "This feature is currently locked by the Admin." };
+            }
+            if (type === 'smart_delay' && toggles.smart_delay_unlocked === false) {
+                return { ok: false, msg: "This feature is currently locked by the Admin." };
+            }
+            if (type === 'voice' && toggles.voice_filter_unlocked === false) {
+                return { ok: false, msg: "This feature is currently locked by the Admin." };
+            }
 
             // 2. Check PRO requirement
             const proFeatures = ['video', 'watermark', 'cta', 'drip', 'sleep', 'deletion', 'mirror_delete'];
@@ -1198,6 +1229,17 @@
             }
 
             return { ok: true };
+        }
+
+        function handleProtectedSwitch(featureType, settingKey, chk) {
+            const access = canAccessFeature(featureType);
+            if (!access.ok) {
+                if (chk) chk.checked = !!currentUserData?.[settingKey];
+                try { tg.HapticFeedback?.notificationOccurred('warning'); } catch(e){}
+                tg.showAlert(access.msg);
+                return;
+            }
+            toggleSetting(settingKey, !!chk.checked);
         }
 
         function handleMirrorClick() {
@@ -1293,6 +1335,38 @@
             let tabHtml = '';
 
             if (currentAdminTab === 'overview') {
+                const adminToggleDefs = [
+                    { key: 'drip_posting_unlocked', title: 'Drip Posting Pacer', sub: 'Release queued posts on delay', def: false },
+                    { key: 'ai_watermark_unlocked', title: 'AI Watermark Engine', sub: 'Detect and replace image logos', def: false },
+                    { key: 'sleep_mode_unlocked', title: 'Sleep Mode', sub: 'Quiet night pause window', def: false },
+                    { key: 'deletion_unlocked', title: 'Deletion Suite', sub: 'Mirror delete & rolling post limit', def: false },
+                    { key: 'cta_buttons_unlocked', title: 'CTA Action Buttons', sub: 'Attach inline URL buttons to posts', def: true },
+                    { key: 'video_swap_unlocked', title: 'Video Swapper', sub: 'Override incoming videos', def: true },
+                    { key: 'image_swap_unlocked', title: 'Photo Banner Override', sub: 'Override incoming photos with banner', def: true },
+                    { key: 'signal_images_unlocked', title: 'Mines Signal Multi-Images', sub: 'Auto-shuffle replacement Mines grids', def: true },
+                    { key: 'payment_strip_unlocked', title: 'Account Strip & Replace', sub: 'Strip or swap bank & crypto details', def: true },
+                    { key: 'link_rules_unlocked', title: 'Links & @Usernames', sub: 'Specific link rules & multi-links', def: true },
+                    { key: 'word_swap_unlocked', title: 'Word Replacements', sub: 'Find and swap words or phrases', def: true },
+                    { key: 'smart_delay_unlocked', title: 'Anti-Ban Smart Delay', sub: 'Random delay before forwarding', def: true },
+                    { key: 'voice_filter_unlocked', title: 'Block Audio & Voice Notes', sub: 'Filter out voice and audio files', def: true },
+                    { key: 'official_channel_reminders_enabled', title: 'Channel Reminders (48h)', sub: 'Gently remind unjoined users', def: true }
+                ];
+                const toggleRowsHtml = adminToggleDefs.map(item => {
+                    const isChecked = item.def ? (toggles[item.key] !== false) : !!toggles[item.key];
+                    return `
+                        <div class="list-item">
+                            <div class="item-text">
+                                <div class="item-title">${item.title}</div>
+                                <div class="item-subtitle">${item.sub}</div>
+                            </div>
+                            <label class="switch">
+                                <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="adminToggleGlobalFeature('${item.key}', this.checked)">
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                    `;
+                }).join('');
+
                 tabHtml = `
                     <div class="stats-grid" style="margin: 0 0 14px;">
                         <div class="stat-card">
@@ -1313,78 +1387,9 @@
                         </div>
                     </div>
 
-                    <div class="section-label" style="padding: 10px 0 6px;">Global Feature Toggles</div>
-                    <div class="list-group" style="margin: 0;">
-                        <div class="list-item">
-                            <div class="item-text">
-                                <div class="item-title">Drip Posting</div>
-                                <div class="item-subtitle">Enable scheduled pacer for tenants</div>
-                            </div>
-                            <label class="switch">
-                                <input type="checkbox" ${toggles.drip_posting_unlocked ? 'checked' : ''} onchange="adminToggleGlobalFeature('drip_posting_unlocked', this.checked)">
-                                <span class="slider"></span>
-                            </label>
-                        </div>
-                        <div class="list-item">
-                            <div class="item-text">
-                                <div class="item-title">AI Watermark Engine</div>
-                                <div class="item-subtitle">Enable watermark logo hunter for tenants</div>
-                            </div>
-                            <label class="switch">
-                                <input type="checkbox" ${toggles.ai_watermark_unlocked ? 'checked' : ''} onchange="adminToggleGlobalFeature('ai_watermark_unlocked', this.checked)">
-                                <span class="slider"></span>
-                            </label>
-                        </div>
-                        <div class="list-item">
-                            <div class="item-text">
-                                <div class="item-title">Sleep Mode</div>
-                                <div class="item-subtitle">Enable quiet night hours for tenants</div>
-                            </div>
-                            <label class="switch">
-                                <input type="checkbox" ${toggles.sleep_mode_unlocked ? 'checked' : ''} onchange="adminToggleGlobalFeature('sleep_mode_unlocked', this.checked)">
-                                <span class="slider"></span>
-                            </label>
-                        </div>
-                        <div class="list-item">
-                            <div class="item-text">
-                                <div class="item-title">Deletion Suite</div>
-                                <div class="item-subtitle">Enable mirror delete and rolling limit</div>
-                            </div>
-                            <label class="switch">
-                                <input type="checkbox" ${toggles.deletion_unlocked ? 'checked' : ''} onchange="adminToggleGlobalFeature('deletion_unlocked', this.checked)">
-                                <span class="slider"></span>
-                            </label>
-                        </div>
-                        <div class="list-item">
-                            <div class="item-text">
-                                <div class="item-title">CTA Buttons</div>
-                                <div class="item-subtitle">Enable inline action buttons</div>
-                            </div>
-                            <label class="switch">
-                                <input type="checkbox" ${toggles.cta_buttons_unlocked !== false ? 'checked' : ''} onchange="adminToggleGlobalFeature('cta_buttons_unlocked', this.checked)">
-                                <span class="slider"></span>
-                            </label>
-                        </div>
-                        <div class="list-item">
-                            <div class="item-text">
-                                <div class="item-title">Video Swap Override</div>
-                                <div class="item-subtitle">Enable video replacement feature</div>
-                            </div>
-                            <label class="switch">
-                                <input type="checkbox" ${toggles.video_swap_unlocked !== false ? 'checked' : ''} onchange="adminToggleGlobalFeature('video_swap_unlocked', this.checked)">
-                                <span class="slider"></span>
-                            </label>
-                        </div>
-                        <div class="list-item">
-                            <div class="item-text">
-                                <div class="item-title">Official Channel Reminders (48h)</div>
-                                <div class="item-subtitle">Gently remind unjoined users every 48 hours</div>
-                            </div>
-                            <label class="switch">
-                                <input type="checkbox" ${toggles.official_channel_reminders_enabled !== false ? 'checked' : ''} onchange="adminToggleGlobalFeature('official_channel_reminders_enabled', this.checked)">
-                                <span class="slider"></span>
-                            </label>
-                        </div>
+                    <div class="section-label" style="padding: 10px 0 6px;">Global Feature Toggles (${adminToggleDefs.length})</div>
+                    <div class="list-group" style="margin: 0; width: 100%;">
+                        ${toggleRowsHtml}
                     </div>
                 `;
             } else if (currentAdminTab === 'subscriptions') {
@@ -1682,8 +1687,8 @@
                         
                         <div style="margin-bottom:8px;">
                             <div style="display:flex; gap:6px;">
-                                <input type="text" id="inp-channel-btn1-text" class="form-input" value="Open WP Relay Bot" placeholder="Button 1 Label" style="flex:2;">
-                                <select id="sel-channel-btn1-style" class="form-input" style="flex:1;">
+                                <input type="text" id="inp-channel-btn1-text" class="form-input" value="Open WP Relay Bot" placeholder="Button 1 Label" style="flex:2; min-width:0;">
+                                <select id="sel-channel-btn1-style" class="form-input" style="flex:1; min-width:0;">
                                     <option value="primary" selected>Solid Blue</option>
                                     <option value="success">Solid Green</option>
                                     <option value="danger">Solid Red</option>
@@ -1695,8 +1700,8 @@
 
                         <div style="margin-bottom:12px;">
                             <div style="display:flex; gap:6px;">
-                                <input type="text" id="inp-channel-btn2-text" class="form-input" value="Try PRO Plan" placeholder="Button 2 Label" style="flex:2;">
-                                <select id="sel-channel-btn2-style" class="form-input" style="flex:1;">
+                                <input type="text" id="inp-channel-btn2-text" class="form-input" value="Try PRO Plan" placeholder="Button 2 Label" style="flex:2; min-width:0;">
+                                <select id="sel-channel-btn2-style" class="form-input" style="flex:1; min-width:0;">
                                     <option value="success" selected>Solid Green</option>
                                     <option value="primary">Solid Blue</option>
                                     <option value="danger">Solid Red</option>
@@ -1901,7 +1906,7 @@
             }
 
             body.innerHTML = `
-                <div class="segmented-control">
+                <div class="segmented-control admin-tabs">
                     <button class="seg-btn ${currentAdminTab==='overview'?'active':''}" onclick="switchAdminTab('overview')">Overview</button>
                     <button class="seg-btn ${currentAdminTab==='subscriptions'?'active':''}" onclick="switchAdminTab('subscriptions')">PRO Hub</button>
                     <button class="seg-btn ${currentAdminTab==='tenants'?'active':''}" onclick="switchAdminTab('tenants')">Tenants</button>
@@ -3171,15 +3176,31 @@
 
                 document.getElementById('badge-sources').innerText = sourcesCount;
                 document.getElementById('badge-targets').innerText = targetsCount;
-                document.getElementById('badge-replacements').innerText = swapsCount;
-
-                document.getElementById('sub-words').innerText = swapsCount > 0 ? `${swapsCount} replacements configured` : 'Find and swap words or phrases';
+                const repBadge = document.getElementById('badge-replacements');
+                if (toggles.word_swap_unlocked === false && !data.is_admin) {
+                    repBadge.innerText = 'LOCKED';
+                    repBadge.className = 'chip locked';
+                    document.getElementById('sub-words').innerText = 'Locked by Administrator';
+                } else {
+                    repBadge.innerText = swapsCount;
+                    repBadge.className = 'chip';
+                    document.getElementById('sub-words').innerText = swapsCount > 0 ? `${swapsCount} replacements configured` : 'Find and swap words or phrases';
+                }
                 
                 // Links & Specific Link Rules chip
                 updateLinksSummaryUI(data);
+                if (toggles.link_rules_unlocked === false && !data.is_admin) {
+                    document.getElementById('chip-links').innerText = 'LOCKED';
+                    document.getElementById('chip-links').className = 'chip locked';
+                    document.getElementById('sub-links').innerText = 'Locked by Administrator';
+                }
 
                 // Image Override
-                if (data.image_swap_url) {
+                if (toggles.image_swap_unlocked === false && !data.is_admin) {
+                    document.getElementById('sub-image').innerText = 'Locked by Administrator';
+                    document.getElementById('chip-img').innerText = 'LOCKED';
+                    document.getElementById('chip-img').className = 'chip locked';
+                } else if (data.image_swap_url) {
                     document.getElementById('sub-image').innerText = 'Custom override image active';
                     document.getElementById('chip-img').innerText = 'CUSTOM';
                     document.getElementById('chip-img').className = 'chip active';
@@ -3190,6 +3211,11 @@
                 }
 
                 updateSignalsSummaryUI(data);
+                if (toggles.signal_images_unlocked === false && !data.is_admin) {
+                    document.getElementById('sub-signals').innerText = 'Locked by Administrator';
+                    document.getElementById('chip-signals').innerText = 'LOCKED';
+                    document.getElementById('chip-signals').className = 'chip locked';
+                }
 
                 // Video Badge & Subtitle
                 const videoBadge = document.getElementById('badge-video');
@@ -4285,12 +4311,18 @@
             const subEl = document.getElementById('sub-payment');
             const chipEl = document.getElementById('chip-payment');
             const chkEl = document.getElementById('toggle-strip');
+            const toggles = data?.feature_toggles || {};
+            const locked = (toggles.payment_strip_unlocked === false && !data?.is_admin);
             const enabled = !!data?.strip_payment_details;
             const mode = String(data?.payment_details_mode || 'strip').toLowerCase();
             const rep = String(data?.payment_replacement_text || '').trim();
             if (chkEl) chkEl.checked = enabled;
             if (!subEl || !chipEl) return;
-            if (!enabled) {
+            if (locked) {
+                subEl.innerText = 'Locked by Administrator';
+                chipEl.innerText = 'LOCKED';
+                chipEl.className = 'chip locked';
+            } else if (!enabled) {
                 subEl.innerText = 'Tap to strip or replace bank details & wallets';
                 chipEl.innerText = 'OFF';
                 chipEl.className = 'chip off';

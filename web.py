@@ -2667,8 +2667,20 @@ def check_feature_access(user_id, feature_key=None, requires_pro=True):
         }), 403
 
     # 1. Check Admin Lock Toggle
+    _DEFAULT_OPEN_FEATURES = {
+        'cta_buttons_unlocked',
+        'video_swap_unlocked',
+        'image_swap_unlocked',
+        'signal_images_unlocked',
+        'payment_strip_unlocked',
+        'link_rules_unlocked',
+        'word_swap_unlocked',
+        'smart_delay_unlocked',
+        'voice_filter_unlocked',
+        'official_channel_reminders_enabled',
+    }
     if feature_key:
-        if feature_key in ['cta_buttons_unlocked', 'video_swap_unlocked']:
+        if feature_key in _DEFAULT_OPEN_FEATURES:
             is_unlocked = toggles.get(feature_key, True)
         else:
             is_unlocked = toggles.get(feature_key, False)
@@ -2820,6 +2832,10 @@ def api_manage_swap():
     if err:
         return err
 
+    lock_err = check_feature_access(user_id, 'word_swap_unlocked', requires_pro=False)
+    if lock_err:
+        return lock_err
+
     action = data.get('action')
     old_word = data.get('old_word')
     new_word = data.get('new_word')
@@ -2856,6 +2872,18 @@ def api_toggle_setting():
         lock_err = check_feature_access(user_id, 'deletion_unlocked', requires_pro=True)
         if lock_err:
             return lock_err
+    elif key == 'smart_delay_enabled':
+        lock_err = check_feature_access(user_id, 'smart_delay_unlocked', requires_pro=False)
+        if lock_err:
+            return lock_err
+    elif key == 'strip_payment_details':
+        lock_err = check_feature_access(user_id, 'payment_strip_unlocked', requires_pro=False)
+        if lock_err:
+            return lock_err
+    elif key == 'disable_voicenotes':
+        lock_err = check_feature_access(user_id, 'voice_filter_unlocked', requires_pro=False)
+        if lock_err:
+            return lock_err
 
     from database_manager import get_user_data, save_user_data
     user_data = get_user_data(user_id)
@@ -2871,6 +2899,10 @@ def api_save_payment_settings():
     user_id, err = check_permission(requested_user)
     if err:
         return err
+
+    lock_err = check_feature_access(user_id, 'payment_strip_unlocked', requires_pro=False)
+    if lock_err:
+        return lock_err
 
     mode = str(data.get('mode') or data.get('action') or 'strip').strip().lower()
     if mode not in ('off', 'strip', 'replace'):
@@ -2908,6 +2940,10 @@ def api_save_branding():
     if err:
         return err
 
+    lock_err = check_feature_access(user_id, 'link_rules_unlocked', requires_pro=False)
+    if lock_err:
+        return lock_err
+
     from database_manager import get_user_data, save_user_data
     user_data = get_user_data(user_id)
     user_data['replace_all_links_with'] = str(data.get('global_link', '') or '').strip()
@@ -2932,6 +2968,10 @@ def api_manage_link_rule():
     user_id, err = check_permission(requested_user)
     if err:
         return err
+
+    lock_err = check_feature_access(user_id, 'link_rules_unlocked', requires_pro=False)
+    if lock_err:
+        return lock_err
 
     action = str(data.get('action', '') or '').strip().lower()
     if action not in ('add', 'remove'):
@@ -3018,7 +3058,11 @@ def api_save_media_url():
     if not m_type:
         return jsonify({"error": "Missing type"}), 400
 
-    if m_type == 'video':
+    if m_type == 'image':
+        lock_err = check_feature_access(user_id, 'image_swap_unlocked', requires_pro=False)
+        if lock_err:
+            return lock_err
+    elif m_type == 'video':
         lock_err = check_feature_access(user_id, 'video_swap_unlocked', requires_pro=True)
         if lock_err:
             return lock_err
@@ -3066,6 +3110,10 @@ def api_upload_signal_images():
     if err:
         return err
 
+    lock_err = check_feature_access(user_id, 'signal_images_unlocked', requires_pro=False)
+    if lock_err:
+        return lock_err
+
     from database_manager import MAX_SIGNAL_IMAGES, get_user_data, append_signal_image_records
     files = request.files.getlist('images') or request.files.getlist('images[]')
     cur_data = get_user_data(user_id, force_refresh=True) or {}
@@ -3098,6 +3146,10 @@ def api_manage_signal_images():
     user_id, err = check_permission(requested_user)
     if err:
         return err
+
+    lock_err = check_feature_access(user_id, 'signal_images_unlocked', requires_pro=False)
+    if lock_err:
+        return lock_err
 
     action = str(data.get('action') or 'save_settings').strip().lower()
     from database_manager import (

@@ -261,6 +261,45 @@ def _get_instructions_menu():
     return text, buttons
 
 
+_ADMIN_FEATURE_TOGGLE_DEFS = [
+    ("drip_posting_unlocked", "Drip Posting", False, "toggle_admin_drip"),
+    ("ai_watermark_unlocked", "AI Watermark", False, "toggle_admin_ai"),
+    ("sleep_mode_unlocked", "Sleep Mode", False, "toggle_admin_sleep"),
+    ("deletion_unlocked", "Deletion Suite", False, "toggle_admin_del"),
+    ("cta_buttons_unlocked", "CTA Buttons", True, "toggle_admin_cta"),
+    ("video_swap_unlocked", "Video Swapper", True, "toggle_admin_video"),
+    ("image_swap_unlocked", "Photo Override", True, "toggle_admin_image"),
+    ("signal_images_unlocked", "Mines Signals", True, "toggle_admin_signals"),
+    ("payment_strip_unlocked", "Account Replace", True, "toggle_admin_payment"),
+    ("link_rules_unlocked", "Links & Rules", True, "toggle_admin_links"),
+    ("word_swap_unlocked", "Word Swapper", True, "toggle_admin_words"),
+    ("smart_delay_unlocked", "Smart Delay", True, "toggle_admin_delay"),
+    ("voice_filter_unlocked", "Voice Filter", True, "toggle_admin_voice"),
+    ("official_channel_reminders_enabled", "Channel 48h", True, "toggle_admin_reminders"),
+]
+
+
+def _build_admin_features_panel(toggles):
+    buttons = []
+    row = []
+    for key, label, default_val, _legacy_cb in _ADMIN_FEATURE_TOGGLE_DEFS:
+        unlocked = bool((toggles or {}).get(key, default_val))
+        btn_label = f"{'🔒' if unlocked else '🔓'} {label}"
+        row.append(Button.inline(btn_label, f"toggle_admin_feat:{key}".encode("utf-8")))
+        if len(row) == 2:
+            buttons.append(row)
+            row = []
+    if row:
+        buttons.append(row)
+    buttons.append([Button.inline("🔙 Back", b"admin_panel")])
+    msg = (
+        f"🎛️ **Admin Feature Toggles ({len(_ADMIN_FEATURE_TOGGLE_DEFS)} Features)**\n\n"
+        "• Showing `🔒 Name` means **Currently UNLOCKED** — tap to **Lock**.\n"
+        "• Showing `🔓 Name` means **Currently LOCKED** — tap to **Unlock**."
+    )
+    return msg, buttons
+
+
 async def open_feature_in_bot(event, chat_id, feature_key, respond_mode=True):
     """Run or open any WP Relay feature directly via bot slash command, deep link, or inline Go button."""
     from database_manager import _VALID_FEATURE_KEYS, get_feature_toggles
@@ -328,6 +367,9 @@ async def open_feature_in_bot(event, chat_id, feature_key, respond_mode=True):
         return
 
     if key == "links":
+        if not toggles.get("link_rules_unlocked", True) and not is_admin(chat_id):
+            await reply("🔒 Links & Branding is currently locked by the Administrator.", [[Button.inline("🏠 Main Menu", b"back")]])
+            return
         user_states[chat_id] = "waiting_for_link"
         await reply(
             _format_links_menu_text(user_data),
@@ -336,6 +378,9 @@ async def open_feature_in_bot(event, chat_id, feature_key, respond_mode=True):
         return
 
     if key == "replacements":
+        if not toggles.get("word_swap_unlocked", True) and not is_admin(chat_id):
+            await reply("🔒 Word Swapper is currently locked by the Administrator.", [[Button.inline("🏠 Main Menu", b"back")]])
+            return
         swaps = user_data.get("text_swaps", {})
         msg = "**✏️ Word Swapper**\n\nCurrent Swaps:\n"
         if not swaps:
@@ -386,6 +431,9 @@ async def open_feature_in_bot(event, chat_id, feature_key, respond_mode=True):
         return
 
     if key == "image":
+        if not toggles.get("image_swap_unlocked", True) and not is_admin(chat_id):
+            await reply("🔒 **Image Branding** is currently disabled by the Admin.", [[Button.inline("🔙 Back", b"back_modifications")]])
+            return
         user_states[chat_id] = "waiting_for_image"
         current_url = user_data.get("image_swap_url", "")
         current_path = user_data.get("image_swap_path", "")
@@ -400,6 +448,9 @@ async def open_feature_in_bot(event, chat_id, feature_key, respond_mode=True):
         return
 
     if key == "signals":
+        if not toggles.get("signal_images_unlocked", True) and not is_admin(chat_id):
+            await reply("🔒 **Mines Signal Images** is currently disabled by the Admin.", [[Button.inline("🔙 Back", b"back_modifications")]])
+            return
         user_states[chat_id] = "waiting_for_signal_images"
         txt, btns = _format_signals_menu(user_data)
         await reply(txt, btns)
@@ -480,6 +531,9 @@ async def open_feature_in_bot(event, chat_id, feature_key, respond_mode=True):
         return
 
     if key == "payment":
+        if not toggles.get("payment_strip_unlocked", True) and not is_admin(chat_id):
+            await reply("🔒 **Payment Details Guard** is currently disabled by the Admin.", [[Button.inline("🔙 Back", b"back_modifications")]])
+            return
         user_states[chat_id] = "waiting_for_payment_replace"
         txt, btns = _format_payment_menu(user_data)
         await reply(txt, btns)
@@ -1181,6 +1235,10 @@ async def callback(event):
             return
 
         elif data in ("menu_payment", "payment_mode_strip", "payment_mode_replace", "payment_mode_off", "payment_clear_rep"):
+            toggles = get_feature_toggles() or {}
+            if not toggles.get("payment_strip_unlocked", True) and not is_admin(chat_id):
+                await event.answer("🔒 Account Strip & Replace is currently locked by the Admin.", alert=True)
+                return
             user_data = get_user_data(chat_id)
             if data == "payment_mode_strip":
                 user_data["strip_payment_details"] = True
@@ -1212,20 +1270,30 @@ async def callback(event):
 
         elif data in ("menu_settings", "toggle_smart_delay", "toggle_anti_payment", "toggle_skip_voice"):
             user_data = get_user_data(chat_id)
+            toggles = get_feature_toggles() or {}
             
             if data == "toggle_smart_delay":
+                if not toggles.get("smart_delay_unlocked", True) and not is_admin(chat_id):
+                    await event.answer("🔒 Smart Delay is currently locked by the Admin.", alert=True)
+                    return
                 user_data["smart_delay_enabled"] = not user_data.get("smart_delay_enabled", False)
                 save_user_data(chat_id, user_data)
                 status = "✅ ON" if user_data["smart_delay_enabled"] else "❌ OFF"
                 await event.answer(f"Smart Delay turned {status}!", alert=True)
                 
             elif data == "toggle_anti_payment":
+                if not toggles.get("payment_strip_unlocked", True) and not is_admin(chat_id):
+                    await event.answer("🔒 Account Strip & Replace is currently locked by the Admin.", alert=True)
+                    return
                 user_data["strip_payment_details"] = not user_data.get("strip_payment_details", False)
                 save_user_data(chat_id, user_data)
                 status = "✅ ON" if user_data["strip_payment_details"] else "❌ OFF"
                 await event.answer(f"Account Strip / Replace turned {status}!", alert=True)
                 
             elif data == "toggle_skip_voice":
+                if not toggles.get("voice_filter_unlocked", True) and not is_admin(chat_id):
+                    await event.answer("🔒 Voice Filter is currently locked by the Admin.", alert=True)
+                    return
                 user_data["disable_voicenotes"] = not user_data.get("disable_voicenotes", False)
                 save_user_data(chat_id, user_data)
                 status = "✅ ON" if user_data["disable_voicenotes"] else "❌ OFF"
@@ -1405,6 +1473,10 @@ async def callback(event):
             )
             
         elif data == "menu_words":
+            toggles = get_feature_toggles() or {}
+            if not toggles.get("word_swap_unlocked", True) and not is_admin(chat_id):
+                await event.answer("🔒 Word Swapper is currently locked by the Admin.", alert=True)
+                return
             swaps = user_data.get("text_swaps", {})
             msg = "**✏️ Word Swapper**\n\nCurrent Swaps:\n"
             if not swaps:
@@ -1416,6 +1488,10 @@ async def callback(event):
             await event.edit(msg, buttons=[[Button.inline("🔙 Back", b"back_modifications")]])
     
         elif data == "menu_links":
+            toggles = get_feature_toggles() or {}
+            if not toggles.get("link_rules_unlocked", True) and not is_admin(chat_id):
+                await event.answer("🔒 Links & Branding is currently locked by the Admin.", alert=True)
+                return
             user_states[chat_id] = "waiting_for_link"
             await event.edit(
                 _format_links_menu_text(user_data),
@@ -1531,6 +1607,10 @@ async def callback(event):
             return
 
         elif data == "menu_image":
+            toggles = get_feature_toggles() or {}
+            if not toggles.get("image_swap_unlocked", True) and not is_admin(chat_id):
+                await event.answer("🔒 Photo Override is currently locked by the Admin.", alert=True)
+                return
             user_states[chat_id] = "waiting_for_image"
             current_url = user_data.get("image_swap_url", "")
             current_path = user_data.get("image_swap_path", "")
@@ -1562,6 +1642,10 @@ async def callback(event):
             )
 
         elif data == "menu_signals":
+            toggles = get_feature_toggles() or {}
+            if not toggles.get("signal_images_unlocked", True) and not is_admin(chat_id):
+                await event.answer("🔒 Mines Signal Images is currently locked by the Admin.", alert=True)
+                return
             user_states[chat_id] = "waiting_for_signal_images"
             txt, btns = _format_signals_menu(user_data)
             await event.edit(txt, buttons=btns)
@@ -1726,70 +1810,26 @@ async def callback(event):
                 f"🔥 **Messages Forwarded Today:** `{stats['today']}`\n"
             )
             await event.edit(msg, buttons=[[Button.inline("🔙 Back", b"admin_panel")]])
-            
+
         elif data == "admin_features" and is_admin(chat_id):
-            toggles = get_feature_toggles()
-            drip_locked = not toggles.get("drip_posting_unlocked", False)
-            ai_locked = not toggles.get("ai_watermark_unlocked", False)
-            sleep_locked = not toggles.get("sleep_mode_unlocked", False)
-            
-            del_locked = not toggles.get("deletion_unlocked", False)
-            cta_locked = not toggles.get("cta_buttons_unlocked", True)
-            
-            btn_text = "🔓 Unlock Drip Posting" if drip_locked else "🔒 Lock Drip Posting"
-            ai_btn_text = "🔓 Unlock AI Watermark" if ai_locked else "🔒 Lock AI Watermark"
-            sleep_btn_text = "🔓 Unlock Sleep Mode" if sleep_locked else "🔒 Lock Sleep Mode"
-            del_btn_text = "🔓 Unlock Deletion Suite" if del_locked else "🔒 Lock Deletion Suite"
-            cta_btn_text = "🔓 Unlock CTA Buttons" if cta_locked else "🔒 Lock CTA Buttons"
-            
-            await event.edit(
-                "🎛️ **Admin Feature Toggles**\n\nLock or unlock features for all tenants.",
-                buttons=[
-                    [Button.inline(btn_text, b"toggle_admin_drip"), Button.inline(ai_btn_text, b"toggle_admin_ai")],
-                    [Button.inline(sleep_btn_text, b"toggle_admin_sleep"), Button.inline(del_btn_text, b"toggle_admin_del")],
-                    [Button.inline(cta_btn_text, b"toggle_admin_cta")],
-                    [Button.inline("🔙 Back", b"admin_panel")]
-                ]
-            )
-            
+            toggles = get_feature_toggles() or {}
+            msg, btns = _build_admin_features_panel(toggles)
+            await event.edit(msg, buttons=btns)
 
-        elif data in ("toggle_admin_drip", "toggle_admin_ai", "toggle_admin_sleep", "toggle_admin_del", "toggle_admin_cta") and is_admin(chat_id):
-            toggles = get_feature_toggles()
-            if data == "toggle_admin_video":
-                toggles["video_swap_unlocked"] = not toggles.get("video_swap_unlocked", True)
-            elif data == "toggle_admin_drip":
-                toggles["drip_posting_unlocked"] = not toggles.get("drip_posting_unlocked", False)
-            elif data == "toggle_admin_ai":
-                toggles["ai_watermark_unlocked"] = not toggles.get("ai_watermark_unlocked", False)
-            elif data == "toggle_admin_sleep":
-                toggles["sleep_mode_unlocked"] = not toggles.get("sleep_mode_unlocked", False)
-            elif data == "toggle_admin_del":
-                toggles["deletion_unlocked"] = not toggles.get("deletion_unlocked", False)
-            elif data == "toggle_admin_cta":
-                toggles["cta_buttons_unlocked"] = not toggles.get("cta_buttons_unlocked", True)
+        elif (data.startswith("toggle_admin_feat:") or data.startswith("toggle_admin_")) and is_admin(chat_id):
+            toggles = get_feature_toggles() or {}
+            if data.startswith("toggle_admin_feat:"):
+                feat_key = data.split(":", 1)[1].strip()
+                default_val = next((d for k, _, d, _ in _ADMIN_FEATURE_TOGGLE_DEFS if k == feat_key), False)
+                toggles[feat_key] = not bool(toggles.get(feat_key, default_val))
+            else:
+                legacy_match = next(((k, d) for k, _, d, leg in _ADMIN_FEATURE_TOGGLE_DEFS if leg == data), None)
+                if legacy_match:
+                    feat_key, default_val = legacy_match
+                    toggles[feat_key] = not bool(toggles.get(feat_key, default_val))
             save_feature_toggles(toggles)
-
-            drip_locked = not toggles.get("drip_posting_unlocked", False)
-            ai_locked = not toggles.get("ai_watermark_unlocked", False)
-            sleep_locked = not toggles.get("sleep_mode_unlocked", False)
-            del_locked = not toggles.get("deletion_unlocked", False)
-            cta_locked = not toggles.get("cta_buttons_unlocked", True)
-            
-            btn_text = "🔓 Unlock Drip Posting" if drip_locked else "🔒 Lock Drip Posting"
-            ai_btn_text = "🔓 Unlock AI Watermark" if ai_locked else "🔒 Lock AI Watermark"
-            sleep_btn_text = "🔓 Unlock Sleep Mode" if sleep_locked else "🔒 Lock Sleep Mode"
-            del_btn_text = "🔓 Unlock Deletion Suite" if del_locked else "🔒 Lock Deletion Suite"
-            cta_btn_text = "🔓 Unlock CTA Buttons" if cta_locked else "🔒 Lock CTA Buttons"
-
-            await event.edit(
-                "🎛️ **Admin Feature Toggles**\n\nLock or unlock features for all tenants.",
-                buttons=[
-                    [Button.inline(btn_text, b"toggle_admin_drip"), Button.inline(ai_btn_text, b"toggle_admin_ai")],
-                    [Button.inline(sleep_btn_text, b"toggle_admin_sleep"), Button.inline(del_btn_text, b"toggle_admin_del")],
-                    [Button.inline(cta_btn_text, b"toggle_admin_cta")],
-                    [Button.inline("🔙 Back", b"admin_panel")]
-                ]
-            )
+            msg, btns = _build_admin_features_panel(toggles)
+            await event.edit(msg, buttons=btns)
 
         elif data == "admin_ai_broadcast" and is_admin(chat_id):
             if not os.getenv('GEMINI_API_KEY'):
