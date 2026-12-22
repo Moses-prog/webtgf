@@ -11,7 +11,7 @@ from database_manager import (
     get_user_data, save_user_data, get_all_users, get_tenants, save_tenants, get_feature_toggles, save_feature_toggles,
     get_profile_view, get_profile_name, save_profile_data, update_profile_fields,
     create_profile_2, rename_profile, set_profile_paused, delete_profile_2,
-    is_vip_user, has_profile_2, has_active_multi_profiles, build_profiles_summary,
+    is_vip_user, is_profiles_feature_unlocked, has_profile_2, has_active_multi_profiles, build_profiles_summary,
     find_source_conflict_profile, normalize_profile_id,
 )
 
@@ -31,9 +31,14 @@ active_profiles = {}  # chat_id -> "1" or "2"
 pending_profile_action = {}  # chat_id -> ("feat", key) | ("menu", None)
 
 
+def _has_multi_profiles(chat_id, root_data=None):
+    toggles = get_feature_toggles() or {}
+    return has_active_multi_profiles(chat_id, root_data, toggles=toggles)
+
+
 def _get_selected_profile_id(chat_id, root_data=None):
     root = root_data if isinstance(root_data, dict) else get_user_data(chat_id)
-    if not has_active_multi_profiles(chat_id, root):
+    if not _has_multi_profiles(chat_id, root):
         return "1"
     pid = active_profiles.get(chat_id)
     return pid if pid in ("1", "2") else None
@@ -55,69 +60,80 @@ def _save_prof(chat_id, prof_data):
 
 def _build_profile_picker_panel(chat_id, root_data=None):
     root = root_data if isinstance(root_data, dict) else get_user_data(chat_id)
-    summary = build_profiles_summary(chat_id, root)
-    lines = ["**Select a Profile**", "", "Choose which profile you want to manage before continuing."]
+    toggles = get_feature_toggles() or {}
+    summary = build_profiles_summary(chat_id, root, toggles=toggles)
+    lines = ["🗂️ **Select a Profile**", "", "Choose which profile you want to manage before continuing."]
     buttons = []
     for p in summary["profiles"]:
-        status_txt = " (Paused)" if p.get("paused") else ""
-        label = f"{p['name']}{status_txt} ({p['sources_count']}S / {p['targets_count']}T)"
+        status_txt = " ⏸️" if p.get("paused") else ""
+        label = f"👤 {p['name']}{status_txt} ({p['sources_count']}S / {p['targets_count']}T)"
         buttons.append([Button.inline(label, f"select_profile:{p['id']}".encode("utf-8"))])
-    buttons.append([Button.inline("Manage Profiles", b"menu_profiles")])
+    buttons.append([Button.inline("⚙️ Manage Profiles", b"menu_profiles")])
     return "\n".join(lines), buttons
 
 
 def _build_profiles_menu(chat_id, root_data=None):
     root = root_data if isinstance(root_data, dict) else get_user_data(chat_id)
-    summary = build_profiles_summary(chat_id, root)
+    toggles = get_feature_toggles() or {}
+    if not is_profiles_feature_unlocked(chat_id, toggles=toggles):
+        msg = (
+            "🗂️ **Multi-Profile Forwarding**\n\n"
+            "🔒 This feature is currently locked by the Administrator.\n\n"
+            "Profile 1 continues forwarding normally."
+        )
+        buttons = [[Button.inline("🔙 Back", b"back")]]
+        return msg, buttons
+
+    summary = build_profiles_summary(chat_id, root, toggles=toggles)
     if not summary["is_vip"]:
         msg = (
-            "**Profiles**\n\n"
-            "Multi-Profile forwarding is available for VIP (Lifetime PRO) members only.\n\n"
-            "Message Admin @apklord55 to upgrade to VIP."
+            "🗂️ **Profiles (VIP 💎)**\n\n"
+            "Multi-Profile forwarding is available for **VIP (Lifetime PRO)** members only.\n\n"
+            "💬 Message Admin @apklord55 to upgrade to VIP."
         )
         if summary["profile_2_tier_paused"]:
-            msg += "\n\nYour second profile is paused and safely saved. It will resume automatically once VIP access is restored."
+            msg += "\n\n⏸️ Your second profile is paused and safely saved. It will resume automatically once VIP access is restored."
         buttons = [
-            [Button.url("Message Admin for VIP", "https://t.me/apklord55")],
-            [Button.inline("Back", b"back")],
+            [Button.url("💎 Message Admin for VIP", "https://t.me/apklord55")],
+            [Button.inline("🔙 Back", b"back")],
         ]
         return msg, buttons
 
     lines = [
-        "**Profiles (VIP)**",
+        "🗂️ **Profiles [VIP 💎]**",
         "",
         "Run up to 2 separate forwarding profiles on one account. Each profile keeps its own sources, targets, links, word swaps, media, sleep mode, and drip queue.",
-        "Profile names use plain text only (no emojis).",
+        "📝 Profile names use plain text only (no emojis).",
         "",
     ]
     buttons = []
     for p in summary["profiles"]:
-        state_lbl = "Paused" if p.get("paused") else "Active"
-        lines.append(f"- **{p['name']}** [{state_lbl}] — Sources: {p['sources_count']} | Targets: {p['targets_count']}")
+        state_lbl = "⏸️ Paused" if p.get("paused") else "🟢 Active"
+        lines.append(f"• **{p['name']}** [{state_lbl}] — 📌 {p['sources_count']} Sources | 🎯 {p['targets_count']} Targets")
     active_pid = _eff_profile_id(chat_id, root)
     lines.append("")
-    lines.append(f"Currently selected: **{get_profile_name(root, active_pid)}**")
+    lines.append(f"📍 Currently selected: **{get_profile_name(root, active_pid)}**")
 
     if not summary["has_profile_2"]:
-        buttons.append([Button.inline("Create Profile 2", b"profile_create")])
-        buttons.append([Button.inline("Rename Profile 1", b"profile_rename:1")])
+        buttons.append([Button.inline("➕ Create Profile 2", b"profile_create")])
+        buttons.append([Button.inline("✏️ Rename Profile 1", b"profile_rename:1")])
     else:
         p2 = summary["profiles"][1]
         buttons.append([
-            Button.inline(f"Open {summary['profiles'][0]['name']}", b"select_profile:1"),
-            Button.inline(f"Open {p2['name']}", b"select_profile:2"),
+            Button.inline(f"👤 Open {summary['profiles'][0]['name']}", b"select_profile:1"),
+            Button.inline(f"👤 Open {p2['name']}", b"select_profile:2"),
         ])
         buttons.append([
-            Button.inline("Rename Profile 1", b"profile_rename:1"),
-            Button.inline("Rename Profile 2", b"profile_rename:2"),
+            Button.inline("✏️ Rename Profile 1", b"profile_rename:1"),
+            Button.inline("✏️ Rename Profile 2", b"profile_rename:2"),
         ])
-        pause_lbl = "Resume Profile 2" if p2.get("manual_paused") else "Pause Profile 2"
+        pause_lbl = "▶️ Resume Profile 2" if p2.get("manual_paused") else "⏸️ Pause Profile 2"
         pause_cb = b"profile_resume:2" if p2.get("manual_paused") else b"profile_pause:2"
         buttons.append([
             Button.inline(pause_lbl, pause_cb),
-            Button.inline("Delete Profile 2", b"profile_delete_confirm:2"),
+            Button.inline("🗑️ Delete Profile 2", b"profile_delete_confirm:2"),
         ])
-    buttons.append([Button.inline("Back", b"back")])
+    buttons.append([Button.inline("🔙 Back", b"back")])
     return "\n".join(lines), buttons
 
 
@@ -156,11 +172,11 @@ def get_main_keyboard(chat_id):
         buttons.append([Button.inline("🛠️ Manual Session Login", b"manual_session")])
         buttons.append([Button.inline("💬 24/7 Support", b"menu_support"), Button.inline("ℹ️ About Us", b"menu_about")])
     else:
-        if has_active_multi_profiles(chat_id, root_data):
+        if _has_multi_profiles(chat_id, root_data):
             pname = get_profile_name(root_data, pid)
-            buttons.append([Button.inline(f"Profile: {pname} (Switch)", b"switch_profile"), Button.inline("Manage Profiles", b"menu_profiles")])
+            buttons.append([Button.inline(f"🗂️ Profile: {pname} (🔄 Switch)", b"switch_profile"), Button.inline("⚙️ Manage Profiles", b"menu_profiles")])
         else:
-            buttons.append([Button.inline("Profiles", b"menu_profiles")])
+            buttons.append([Button.inline("🗂️ Profiles [VIP]", b"menu_profiles")])
         buttons.extend([
             [Button.inline(f"📌 Sources ({len(sources)})", b"menu_sources"), Button.inline(f"🎯 Targets ({len(targets)})", b"menu_targets")],
             [Button.inline("✨ Modification Rules", b"menu_modifications"), Button.inline("🚀 Auto-Posting Suite [PRO 💎]", b"menu_autoposting")],
@@ -380,6 +396,7 @@ _ADMIN_FEATURE_TOGGLE_DEFS = [
     ("word_swap_unlocked", "Word Swapper", True, "toggle_admin_words"),
     ("smart_delay_unlocked", "Smart Delay", True, "toggle_admin_delay"),
     ("voice_filter_unlocked", "Voice Filter", True, "toggle_admin_voice"),
+    ("profiles_unlocked", "Multi-Profile", True, "toggle_admin_profiles"),
     ("official_channel_reminders_enabled", "Channel 48h", True, "toggle_admin_reminders"),
 ]
 
@@ -735,7 +752,7 @@ async def start(event):
         start_arg = ""
     if start_arg.lower().startswith("feat_"):
         feat_key = start_arg[5:].strip().lower()
-        if feat_key not in ("profiles", "profile") and has_active_multi_profiles(chat_id, user_data) and _get_selected_profile_id(chat_id, user_data) is None:
+        if feat_key not in ("profiles", "profile") and _has_multi_profiles(chat_id, user_data) and _get_selected_profile_id(chat_id, user_data) is None:
             pending_profile_action[chat_id] = ("feat", feat_key)
             p_txt, p_btns = _build_profile_picker_panel(chat_id, user_data)
             await event.respond(p_txt, buttons=p_btns)
@@ -743,7 +760,7 @@ async def start(event):
         await open_feature_in_bot(event, chat_id, feat_key, respond_mode=True)
         return
 
-    if has_active_multi_profiles(chat_id, user_data):
+    if _has_multi_profiles(chat_id, user_data):
         active_profiles.pop(chat_id, None)
         pending_profile_action[chat_id] = ("menu", None)
         p_txt, p_btns = _build_profile_picker_panel(chat_id, user_data)
@@ -778,7 +795,7 @@ async def feature_cmd_handler(event):
             buttons=get_main_keyboard(chat_id)
         )
         return
-    if arg not in ("profiles", "profile") and has_active_multi_profiles(chat_id, user_data) and _get_selected_profile_id(chat_id, user_data) is None:
+    if arg not in ("profiles", "profile") and _has_multi_profiles(chat_id, user_data) and _get_selected_profile_id(chat_id, user_data) is None:
         pending_profile_action[chat_id] = ("feat", arg)
         p_txt, p_btns = _build_profile_picker_panel(chat_id, user_data)
         await event.respond(p_txt, buttons=p_btns)
@@ -797,7 +814,7 @@ async def direct_feature_slash_handler(event):
         await event.respond("⛔ Your PRO subscription is paused. Contact @apklord55 to renew.")
         return
     cmd = (event.pattern_match.group(1) or "").strip().lower()
-    if cmd not in ("profiles", "profile") and has_active_multi_profiles(chat_id, user_data) and _get_selected_profile_id(chat_id, user_data) is None:
+    if cmd not in ("profiles", "profile") and _has_multi_profiles(chat_id, user_data) and _get_selected_profile_id(chat_id, user_data) is None:
         pending_profile_action[chat_id] = ("feat", cmd)
         p_txt, p_btns = _build_profile_picker_panel(chat_id, user_data)
         await event.respond(p_txt, buttons=p_btns)
@@ -829,8 +846,14 @@ async def callback(event):
         return
 
     try:
-        # --- PROFILE PICKER & MANAGEMENT (NO EMOJIS) ---
+        # --- PROFILE PICKER & MANAGEMENT (Native Bot keeps emojis; profile names are plain text) ---
         if data == "switch_profile":
+            toggles = get_feature_toggles() or {}
+            if not is_profiles_feature_unlocked(chat_id, toggles=toggles):
+                await event.answer("🔒 Multi-Profile is currently locked by the Administrator.", alert=True)
+                p_txt, p_btns = _build_profiles_menu(chat_id, user_data)
+                await event.edit(p_txt, buttons=p_btns)
+                return
             user_states[chat_id] = None
             active_profiles.pop(chat_id, None)
             p_txt, p_btns = _build_profile_picker_panel(chat_id, user_data)
@@ -844,9 +867,15 @@ async def callback(event):
             return
 
         elif data.startswith("select_profile:"):
+            toggles = get_feature_toggles() or {}
             req_pid = normalize_profile_id(data.split(":", 1)[1])
+            if req_pid == "2" and not is_profiles_feature_unlocked(chat_id, toggles=toggles):
+                await event.answer("🔒 Multi-Profile is currently locked by the Administrator.", alert=True)
+                p_txt, p_btns = _build_profiles_menu(chat_id, user_data)
+                await event.edit(p_txt, buttons=p_btns)
+                return
             if req_pid == "2" and (not is_vip_user(chat_id, user_data) or not has_profile_2(user_data)):
-                await event.answer("Profiles is a VIP (Lifetime PRO) feature. Message @apklord55.", alert=True)
+                await event.answer("💎 Profiles is a VIP (Lifetime PRO) feature. Message @apklord55.", alert=True)
                 p_txt, p_btns = _build_profiles_menu(chat_id, user_data)
                 await event.edit(p_txt, buttons=p_btns)
                 return
@@ -854,57 +883,75 @@ async def callback(event):
             user_states[chat_id] = None
             pname = get_profile_name(user_data, req_pid)
             pending = pending_profile_action.pop(chat_id, None)
-            await event.answer(f"Profile selected: {pname}")
+            await event.answer(f"✅ Profile selected: {pname}")
             if pending and pending[0] == "feat" and pending[1]:
                 await open_feature_in_bot(event, chat_id, pending[1], respond_mode=True)
                 return
             await event.edit(
-                f"Active profile: **{pname}**\n\nManage forwarding rules, channels, and settings for this profile below.",
+                f"✅ Active profile: **{pname}**\n\nManage forwarding rules, channels, and settings for this profile below.",
                 buttons=get_main_keyboard(chat_id)
             )
             return
 
         elif data == "profile_create":
+            toggles = get_feature_toggles() or {}
+            if not is_profiles_feature_unlocked(chat_id, toggles=toggles):
+                await event.answer("🔒 Multi-Profile is currently locked by the Administrator.", alert=True)
+                p_txt, p_btns = _build_profiles_menu(chat_id, user_data)
+                await event.edit(p_txt, buttons=p_btns)
+                return
             if not is_vip_user(chat_id, user_data):
-                await event.answer("VIP (Lifetime PRO) only. Message @apklord55 to upgrade.", alert=True)
+                await event.answer("💎 VIP (Lifetime PRO) only. Message @apklord55 to upgrade.", alert=True)
                 p_txt, p_btns = _build_profiles_menu(chat_id, user_data)
                 await event.edit(p_txt, buttons=p_btns)
                 return
             if has_profile_2(user_data):
-                await event.answer("Maximum of 2 profiles reached.", alert=True)
+                await event.answer("⚠️ Maximum of 2 profiles reached.", alert=True)
                 p_txt, p_btns = _build_profiles_menu(chat_id, user_data)
                 await event.edit(p_txt, buttons=p_btns)
                 return
             user_states[chat_id] = {"step": "waiting_for_profile_create_name"}
             await event.edit(
-                "**Create Profile 2**\n\nReply with a plain-text name for Profile 2 (max 24 characters, no emojis).\nExample: `Affiliate`",
-                buttons=[[Button.inline("Cancel", b"menu_profiles")]]
+                "➕ **Create Profile 2**\n\nReply with a plain-text name for Profile 2 (max 24 characters, no emojis).\nExample: `Affiliate`",
+                buttons=[[Button.inline("❌ Cancel", b"menu_profiles")]]
             )
             return
 
         elif data.startswith("profile_rename:"):
+            toggles = get_feature_toggles() or {}
+            if not is_profiles_feature_unlocked(chat_id, toggles=toggles):
+                await event.answer("🔒 Multi-Profile is currently locked by the Administrator.", alert=True)
+                p_txt, p_btns = _build_profiles_menu(chat_id, user_data)
+                await event.edit(p_txt, buttons=p_btns)
+                return
             req_pid = normalize_profile_id(data.split(":", 1)[1])
             if not is_vip_user(chat_id, user_data):
-                await event.answer("VIP (Lifetime PRO) only. Message @apklord55 to upgrade.", alert=True)
+                await event.answer("💎 VIP (Lifetime PRO) only. Message @apklord55 to upgrade.", alert=True)
                 return
             if req_pid == "2" and not has_profile_2(user_data):
-                await event.answer("Profile 2 has not been created yet.", alert=True)
+                await event.answer("⚠️ Profile 2 has not been created yet.", alert=True)
                 return
             user_states[chat_id] = {"step": "waiting_for_profile_rename", "profile_id": req_pid}
             cur_name = get_profile_name(user_data, req_pid)
             await event.edit(
-                f"**Rename Profile {req_pid}**\n\nCurrent name: `{cur_name}`\n\nReply with a new plain-text name (max 24 characters, no emojis).",
-                buttons=[[Button.inline("Cancel", b"menu_profiles")]]
+                f"✏️ **Rename Profile {req_pid}**\n\nCurrent name: `{cur_name}`\n\nReply with a new plain-text name (max 24 characters, no emojis).",
+                buttons=[[Button.inline("❌ Cancel", b"menu_profiles")]]
             )
             return
 
         elif data in ("profile_pause:2", "profile_resume:2"):
+            toggles = get_feature_toggles() or {}
+            if not is_profiles_feature_unlocked(chat_id, toggles=toggles):
+                await event.answer("🔒 Multi-Profile is currently locked by the Administrator.", alert=True)
+                p_txt, p_btns = _build_profiles_menu(chat_id, user_data)
+                await event.edit(p_txt, buttons=p_btns)
+                return
             paused_val = (data == "profile_pause:2")
             updated_root, p_err = set_profile_paused(chat_id, "2", paused=paused_val)
             if p_err:
                 await event.answer(p_err, alert=True)
                 return
-            await event.answer("Profile 2 paused." if paused_val else "Profile 2 resumed.")
+            await event.answer("⏸️ Profile 2 paused." if paused_val else "▶️ Profile 2 resumed.")
             p_txt, p_btns = _build_profiles_menu(chat_id, updated_root)
             await event.edit(p_txt, buttons=p_btns)
             return
@@ -912,10 +959,10 @@ async def callback(event):
         elif data == "profile_delete_confirm:2":
             p2_name = get_profile_name(user_data, "2")
             await event.edit(
-                f"**Delete {p2_name}?**\n\nThis removes Profile 2 and its saved sources, targets, and rules. Profile 1 will not be affected.",
+                f"🗑️ **Delete {p2_name}?**\n\nThis removes Profile 2 and its saved sources, targets, and rules. Profile 1 will not be affected.",
                 buttons=[
-                    [Button.inline("Confirm Delete Profile 2", b"profile_delete:2")],
-                    [Button.inline("Cancel", b"menu_profiles")],
+                    [Button.inline("🗑️ Confirm Delete Profile 2", b"profile_delete:2")],
+                    [Button.inline("🔙 Cancel", b"menu_profiles")],
                 ]
             )
             return
@@ -923,7 +970,7 @@ async def callback(event):
         elif data == "profile_delete:2":
             updated_root, _ = delete_profile_2(chat_id)
             active_profiles[chat_id] = "1"
-            await event.answer("Profile 2 deleted.")
+            await event.answer("🗑️ Profile 2 deleted.")
             p_txt, p_btns = _build_profiles_menu(chat_id, updated_root)
             await event.edit(p_txt, buttons=p_btns)
             return
@@ -932,7 +979,7 @@ async def callback(event):
         _exempt_prefixes = ("admin_", "toggle_admin_", "ai_", "pro_", "check_official_join", "menu_about", "menu_support", "suggest_feature", "status", "status_check")
         _auth_flow_cmds = ("connect_account", "manual_session", "login_phone", "login_qr", "resend_code", "disconnect_account")
         if (
-            has_active_multi_profiles(chat_id, user_data)
+            _has_multi_profiles(chat_id, user_data)
             and _get_selected_profile_id(chat_id, user_data) is None
             and not data.startswith(_exempt_prefixes)
             and not (not user_data.get('session_string') and data in _auth_flow_cmds)
@@ -2608,30 +2655,40 @@ async def text_handler(event):
     elif isinstance(state, dict):
         step = state.get("step")
 
-        # --- PROFILE CREATE / RENAME (NO EMOJIS) ---
+        # --- PROFILE CREATE / RENAME (Plain-text names; native bot replies use emojis) ---
         if step == "waiting_for_profile_create_name":
+            toggles = get_feature_toggles() or {}
+            if not is_profiles_feature_unlocked(chat_id, toggles=toggles):
+                user_states[chat_id] = None
+                await event.respond("🔒 Multi-Profile is currently locked by the Administrator.", buttons=get_main_keyboard(chat_id))
+                return
             updated_root, c_err = create_profile_2(chat_id, raw_name=text)
             user_states[chat_id] = None
             if c_err:
-                await event.respond(c_err, buttons=[[Button.inline("Back to Profiles", b"menu_profiles")]])
+                await event.respond(f"⚠️ {c_err}", buttons=[[Button.inline("🔙 Back to Profiles", b"menu_profiles")]])
                 return
             p2_name = get_profile_name(updated_root, "2")
             active_profiles[chat_id] = "2"
             await event.respond(
-                f"Profile 2 created as **{p2_name}** and selected.\n\nSet its Sources, Targets, and rules now. Profile 1 was not changed.",
+                f"✅ Profile 2 created as **{p2_name}** and selected.\n\nSet its Sources, Targets, and rules now. Profile 1 was not changed.",
                 buttons=get_main_keyboard(chat_id)
             )
             return
 
         elif step == "waiting_for_profile_rename":
+            toggles = get_feature_toggles() or {}
+            if not is_profiles_feature_unlocked(chat_id, toggles=toggles):
+                user_states[chat_id] = None
+                await event.respond("🔒 Multi-Profile is currently locked by the Administrator.", buttons=get_main_keyboard(chat_id))
+                return
             target_pid = normalize_profile_id(state.get("profile_id", "1"))
             updated_root, clean_name, r_status = rename_profile(chat_id, target_pid, text)
             if updated_root is None:
-                await event.respond(r_status or "Please send a plain-text name (no emojis).", buttons=[[Button.inline("Cancel", b"menu_profiles")]])
+                await event.respond(f"⚠️ {r_status or 'Please send a plain-text name (no emojis).'}", buttons=[[Button.inline("❌ Cancel", b"menu_profiles")]])
                 return
             user_states[chat_id] = None
-            note = " (emojis removed)" if r_status == "stripped" else ""
-            await event.respond(f"Profile {target_pid} renamed to **{clean_name}**{note}.", buttons=get_main_keyboard(chat_id))
+            note = " (emojis removed from name)" if r_status == "stripped" else ""
+            await event.respond(f"✏️ Profile {target_pid} renamed to **{clean_name}**{note}.", buttons=get_main_keyboard(chat_id))
             return
 
         # --- SLEEP MODE SETTINGS ---

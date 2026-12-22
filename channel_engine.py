@@ -39,6 +39,11 @@ WHAT WP RELAY ACTUALLY DOES (explain in simple, everyday words):
 
 STRATEGIC_PILLARS = [
     {
+        "id": "multi_profile",
+        "title": "Multi-Profile Forwarding (VIP)",
+        "description": "How VIP Lifetime PRO members run two completely separate forwarding setups on one account (for example Casino signals + Affiliate promos) with isolated sources, targets, links, word swaps, drip queues, and sleep schedules."
+    },
+    {
         "id": "anti_ban",
         "title": "Safe Delay & Anti-Ban",
         "description": "Why blasting posts in 0 seconds gets Telegram accounts restricted, and how a small 8-35 second human pause keeps your account safe."

@@ -155,7 +155,7 @@
             background: rgba(10, 132, 255, 0.12);
             color: var(--accent);
             border: 1px solid rgba(10, 132, 255, 0.28);
-            padding: 5px 11px;
+            padding: 6px 12px;
             border-radius: 20px;
             font-size: 12px;
             font-weight: 600;
@@ -163,14 +163,16 @@
             display: none;
             align-items: center;
             gap: 6px;
-            max-width: calc(100% - 32px);
+            max-width: calc(100% - 24px);
+            white-space: nowrap;
+            overflow: hidden;
         }
         .profile-pill-btn:active { opacity: 0.8; }
         .profile-gate-card {
             background: var(--bg-color);
             border: 1px solid var(--border-color);
             border-radius: 12px;
-            padding: 14px;
+            padding: 13px 14px;
             display: flex;
             align-items: center;
             justify-content: space-between;
@@ -179,6 +181,7 @@
             text-align: left;
             width: 100%;
             min-width: 0;
+            box-sizing: border-box;
             transition: border-color 0.15s, transform 0.1s;
         }
         .profile-gate-card:hover { border-color: var(--accent); }
@@ -272,7 +275,7 @@
         .icon-box svg { width: 20px; height: 20px; stroke: currentColor; fill: none; }
 
         .item-text { flex: 1; min-width: 0; }
-        .item-title { font-size: 15px; font-weight: 500; margin-bottom: 1px; color: var(--text-main); overflow-wrap: anywhere; word-break: break-word; }
+        .item-title { font-size: 15px; font-weight: 500; margin-bottom: 1px; color: var(--text-main); overflow-wrap: break-word; word-break: normal; }
         .item-subtitle { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
         .item-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
@@ -285,6 +288,11 @@
             font-weight: 600;
             padding: 2px 7px;
             border-radius: 5px;
+            max-width: 118px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            flex-shrink: 0;
         }
         .chip.active { background: rgba(37, 99, 235, 0.12); color: var(--accent); }
         .chip.off { background: var(--border-color); color: var(--text-muted); }
@@ -630,10 +638,10 @@
             <div id="conn-badge" class="badge disconnected skeleton">Status</div>
             <div id="lock-btn" class="badge free" onclick="lockStudio()" style="cursor:pointer;" title="Lock Dashboard"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg> Lock</div>
         </div>
-        <div style="margin-top: 10px; display: flex; justify-content: center;">
+        <div style="margin-top: 10px; display: flex; justify-content: center; width: 100%; padding: 0 8px; box-sizing: border-box;">
             <button type="button" id="active-profile-pill" class="profile-pill-btn" onclick="openProfileGate(true)">
-                <span id="active-profile-pill-text">Profile: Profile 1</span>
-                <span style="opacity:0.75; font-size:11px;">&middot; Switch</span>
+                <span id="active-profile-pill-text" style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Profile: Profile 1</span>
+                <span style="opacity:0.78; font-size:11px; flex-shrink:0; white-space:nowrap;">&middot; Switch</span>
             </button>
         </div>
     </div>
@@ -1164,12 +1172,16 @@
                 return `
                     <button type="button" class="profile-gate-card" style="${isSelected ? 'border-color: var(--accent);' : ''}" onclick="chooseGateProfile('${escapeHtml(p.id)}')">
                         <div style="min-width:0; flex:1;">
-                            <div style="font-size:15px; font-weight:700; color:var(--text-main); overflow-wrap:anywhere;">${escapeHtml(p.name || ('Profile ' + p.id))}</div>
-                            <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">${Number(p.sources_count || 0)} Sources &middot; ${Number(p.targets_count || 0)} Targets</div>
+                            <div style="font-size:15px; font-weight:700; color:var(--text-main); overflow-wrap:break-word; word-break:normal; line-height:1.25;">${escapeHtml(p.name || ('Profile ' + p.id))}</div>
+                            <div style="font-size:12px; color:var(--text-muted); margin-top:3px; display:flex; flex-wrap:wrap; align-items:center; gap:4px;">
+                                <span style="white-space:nowrap;">${Number(p.sources_count || 0)} Sources</span>
+                                <span aria-hidden="true">&middot;</span>
+                                <span style="white-space:nowrap;">${Number(p.targets_count || 0)} Targets</span>
+                            </div>
                         </div>
-                        <div style="flex-shrink:0; display:flex; align-items:center; gap:6px;">
+                        <div style="flex-shrink:0; display:flex; align-items:center; gap:6px; white-space:nowrap;">
                             ${statusBadge}
-                            <span style="font-size:12px; font-weight:600; color:var(--accent);">Open</span>
+                            <span style="font-size:12px; font-weight:600; color:var(--accent); white-space:nowrap;">Open</span>
                         </div>
                     </button>
                 `;
@@ -1377,6 +1389,9 @@
             if (type === 'voice' && toggles.voice_filter_unlocked === false) {
                 return { ok: false, msg: "This feature is currently locked by the Admin." };
             }
+            if (type === 'profiles' && toggles.profiles_unlocked === false) {
+                return { ok: false, msg: "This feature is currently locked by the Admin." };
+            }
 
             // 2. Check PRO requirement
             const proFeatures = ['video', 'watermark', 'cta', 'drip', 'sleep', 'deletion', 'mirror_delete'];
@@ -1505,6 +1520,7 @@
                     { key: 'word_swap_unlocked', title: 'Word Replacements', sub: 'Find and swap words or phrases', def: true },
                     { key: 'smart_delay_unlocked', title: 'Anti-Ban Smart Delay', sub: 'Random delay before forwarding', def: true },
                     { key: 'voice_filter_unlocked', title: 'Block Audio & Voice Notes', sub: 'Filter out voice and audio files', def: true },
+                    { key: 'profiles_unlocked', title: 'Multi-Profile [VIP]', sub: 'Allow VIPs to run 2 isolated profiles', def: true },
                     { key: 'official_channel_reminders_enabled', title: 'Channel Reminders (48h)', sub: 'Gently remind unjoined users', def: true }
                 ];
                 const toggleRowsHtml = adminToggleDefs.map(item => {
@@ -1756,7 +1772,10 @@
 
                     <!-- Broadcast Message -->
                     <div class="form-card">
-                        <div class="form-label">Broadcast Message</div>
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+                            <span class="form-label" style="margin-bottom:0;">Broadcast Message</span>
+                            <button type="button" class="btn-sm-action" style="color:var(--accent); background:rgba(10,132,255,0.12); white-space:nowrap;" onclick="fillMultiProfileBroadcastPreset()">Multi-Profile VIP Launch</button>
+                        </div>
                         <textarea id="inp-admin-broadcast-msg" class="form-input" style="height:100px; resize:none; margin-bottom:12px;" placeholder="Message to deliver..."></textarea>
 
                         <!-- Optional Promotional Image -->
@@ -1800,10 +1819,14 @@
 
                     <!-- AI CHANNEL CONTENT GENERATOR -->
                     <div class="form-card">
-                        <div class="form-label">AI Channel Post Writer</div>
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+                            <span class="form-label" style="margin-bottom:0;">AI Channel Post Writer</span>
+                            <button type="button" class="btn-sm-action" style="color:var(--accent); background:rgba(10,132,255,0.12); white-space:nowrap;" onclick="fillMultiProfileChannelPreset()">Multi-Profile VIP Launch</button>
+                        </div>
                         <div class="form-hint">Writes short, clear, everyday channel posts that people actually read.</div>
                         <select id="sel-channel-category" class="form-input" style="margin-bottom:8px;">
                             <option value="" selected>Auto Pick (Fresh Topic)</option>
+                            <option value="multi_profile">Multi-Profile Forwarding [VIP]</option>
                             <option value="anti_ban">Safe Delay & Anti-Ban</option>
                             <option value="link_rewriting">Auto Link & @Name Swapping</option>
                             <option value="auto_delete">Auto-Delete & Clean Feeds</option>
@@ -1956,7 +1979,8 @@
                     { key: 'settings', label: 'Filters & Anti-Ban Switches', bot_cmd: '/settings', default_title: 'Safety Filters', default_msg: 'Enable Smart Delay, Account Strip/Replace, and Voice Filter.', default_btn: 'Open Filters' },
                     { key: 'payment', label: 'Account Details (Strip or Replace)', bot_cmd: '/payment', default_title: 'Smart Account Strip & Replace', default_msg: 'Automatically remove competitor bank accounts & crypto wallets — or replace them directly with your own account details!', default_btn: 'Open Account Details' },
                     { key: 'signals', label: 'Mines Signal Multi-Image Replacer', bot_cmd: '/signals', default_title: 'Mines Signal Multi-Image Pool', default_msg: 'Upload multiple winning Mines board photos. Whenever a Mines signal post arrives, WP Relay replaces its photo automatically!', default_btn: 'Open Mines Signal Images' },
-                    { key: 'instructions', label: 'How to Use Guide', bot_cmd: '/guide', default_title: 'Updated Bot Guide', default_msg: 'Read the complete step-by-step WP Relay guide.', default_btn: 'Open Guide' }
+                    { key: 'instructions', label: 'How to Use Guide', bot_cmd: '/guide', default_title: 'Updated Bot Guide', default_msg: 'Read the complete step-by-step WP Relay guide.', default_btn: 'Open Guide' },
+                    { key: 'profiles', label: 'Multi-Profile Forwarding [VIP]', bot_cmd: '/profiles', default_title: 'Two Businesses. One Bot. Multi-Profile VIP', default_msg: 'Run two completely separate forwarding profiles on one account — keep Casino signals and Affiliate offers 100% isolated with separate sources, targets, links, promo codes, drip queues, and sleep schedules.', default_btn: 'Open Profiles', default_image: '/promo/multi_profile.png' }
                 ];
                 window._adminFeatureCatalog = catalog;
                 const selKey = wn.feature_key || catalog[0].key;
@@ -1982,7 +2006,10 @@
                         <select id="sel-wn-feature" class="form-input" style="margin-bottom:8px;" onchange="adminFillWhatsNewPreset(false)">
                             ${featureOptions}
                         </select>
-                        <button type="button" class="btn-sm-action" style="margin-bottom:10px;" onclick="adminFillWhatsNewPreset(true)">Fill Suggested Title & Description</button>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">
+                            <button type="button" class="btn-sm-action" onclick="adminFillWhatsNewPreset(true)">Fill Suggested Copy</button>
+                            <button type="button" class="btn-sm-action" style="color:var(--accent); background:rgba(10,132,255,0.12);" onclick="fillMultiProfileWhatsNewPreset()">Load Multi-Profile VIP Launch</button>
+                        </div>
 
                         <div class="form-label">Small Top Tag (Badge)</div>
                         <input type="text" id="inp-wn-badge" class="form-input" value="${escapeHtml(wn.badge || "WHAT'S NEW")}" placeholder="NEW FEATURE" style="margin-bottom:8px;">
@@ -2626,6 +2653,37 @@
             }
         }
 
+        function fillMultiProfileBroadcastPreset() {
+            const msgEl = document.getElementById('inp-admin-broadcast-msg');
+            const urlInp = document.getElementById('inp-admin-broadcast-image-url');
+            const box = document.getElementById('miniapp-broadcast-img-box');
+            const img = document.getElementById('miniapp-broadcast-img-preview');
+            const clr = document.getElementById('btn-miniapp-clear-img');
+            const fileInp = document.getElementById('inp-admin-broadcast-image');
+            const btnTxt = document.getElementById('inp-admin-btn-text');
+            const btnUrl = document.getElementById('inp-admin-btn-url');
+            if (fileInp) fileInp.value = '';
+            if (msgEl) {
+                msgEl.value =
+                    "<b>MAJOR UPDATE: MULTI-PROFILE ENGINE [VIP]</b>\n\n" +
+                    "Run <b>two completely separate businesses on one WP Relay account</b> — zero crossed wires and zero mixed posts.\n\n" +
+                    "• <b>Profile 1 (e.g. Casino Signals):</b> Its own sources, target channels, global link, Mines signals &amp; promo codes.\n" +
+                    "• <b>Profile 2 (e.g. Affiliate / Offers):</b> Independent channels, links, word swaps, drip pacer &amp; sleep hours.\n" +
+                    "• <b>Total Isolation:</b> Rename each profile in plain text and switch between setups in one tap.\n\n" +
+                    "Exclusive to <b>VIP (Lifetime PRO)</b> members. Tap below to try Profiles or upgrade!";
+            }
+            if (urlInp) urlInp.value = '/promo/multi_profile.png';
+            if (img && box) {
+                img.src = '/promo/multi_profile.png?t=' + Date.now();
+                box.style.display = 'block';
+                if (clr) clr.style.display = 'inline-block';
+            }
+            if (btnTxt) btnTxt.value = 'Open Multi-Profile';
+            if (btnUrl) btnUrl.value = 'https://t.me/wprelaybot?start=feat_profiles';
+            setBroadcastTarget('all');
+            try { tg.HapticFeedback?.impactOccurred('light'); } catch(e){}
+        }
+
         function adminFillWhatsNewPreset(forceOverwrite) {
             const sel = document.getElementById('sel-wn-feature');
             if (!sel) return;
@@ -2637,6 +2695,7 @@
             const titleInp = document.getElementById('inp-wn-title');
             const msgInp = document.getElementById('inp-wn-msg');
             const btnInp = document.getElementById('inp-wn-btn-text');
+            const imgInp = document.getElementById('inp-wn-img');
 
             if (forceOverwrite || (titleInp && (!titleInp.value.trim() || catalog.some(c => c.default_title === titleInp.value.trim())))) {
                 if (titleInp) titleInp.value = meta.default_title;
@@ -2647,6 +2706,31 @@
             if (forceOverwrite || (btnInp && (!btnInp.value.trim() || catalog.some(c => c.default_btn === btnInp.value.trim())))) {
                 if (btnInp) btnInp.value = meta.default_btn;
             }
+            if (imgInp && (forceOverwrite || !imgInp.value.trim()) && meta.default_image) {
+                imgInp.value = meta.default_image;
+            }
+        }
+
+        function fillMultiProfileWhatsNewPreset() {
+            const sel = document.getElementById('sel-wn-feature');
+            if (sel) sel.value = 'profiles';
+            const badgeInp = document.getElementById('inp-wn-badge');
+            const titleInp = document.getElementById('inp-wn-title');
+            const msgInp = document.getElementById('inp-wn-msg');
+            const btnInp = document.getElementById('inp-wn-btn-text');
+            const imgInp = document.getElementById('inp-wn-img');
+            const chkActive = document.getElementById('chk-wn-active');
+            if (chkActive) chkActive.checked = true;
+            if (badgeInp) badgeInp.value = 'VIP LAUNCH';
+            if (titleInp) titleInp.value = 'Two Businesses. One Bot. Multi-Profile VIP';
+            if (msgInp) {
+                msgInp.value =
+                    'VIP (Lifetime PRO) users can now run 2 isolated forwarding setups on one account — e.g. Casino Signals in Profile 1 and Affiliate Promos in Profile 2.\n\n' +
+                    'Separate sources, targets, links, promo codes, Mines signal pools, drip queues & sleep hours with zero crossed wires.';
+            }
+            if (btnInp) btnInp.value = 'Open Profiles';
+            if (imgInp) imgInp.value = '/promo/multi_profile.png';
+            try { tg.HapticFeedback?.impactOccurred('light'); } catch(e){}
         }
 
         function adminPreviewWhatsNewModal() {
@@ -2847,7 +2931,54 @@
             } catch(e) {}
         }
 
+        let selectedChannelPromoBanner = '';
+
+        function fillMultiProfileChannelPreset() {
+            const selCat = document.getElementById('sel-channel-category');
+            const area = document.getElementById('inp-channel-msg-text');
+            const b1t = document.getElementById('inp-channel-btn1-text');
+            const b1u = document.getElementById('inp-channel-btn1-url');
+            const b1s = document.getElementById('sel-channel-btn1-style');
+            const b2t = document.getElementById('inp-channel-btn2-text');
+            const b2u = document.getElementById('inp-channel-btn2-url');
+            const b2s = document.getElementById('sel-channel-btn2-style');
+            const cardBox = document.getElementById('channel-card-preview-box');
+            const cardImg = document.getElementById('channel-card-preview-img');
+            const badgeInfo = document.getElementById('channel-card-badge-info');
+            const themeInfo = document.getElementById('channel-card-theme-info');
+            const chkAttach = document.getElementById('chk-channel-attach-card');
+
+            if (selCat) selCat.value = 'multi_profile';
+            if (area) {
+                area.value =
+                    "<b>NEW VIP RELEASE: MULTI-PROFILE ENGINE</b>\n\n" +
+                    "Stop mixing Casino signals with Affiliate promos on the same feed.\n\n" +
+                    "VIP (Lifetime PRO) users can now run <b>2 completely isolated forwarding profiles</b> inside @wprelaybot:\n" +
+                    "• <b>Profile 1:</b> Dedicated sources, targets, links, promo codes &amp; Mines images\n" +
+                    "• <b>Profile 2:</b> Own channels, affiliate links, drip timer &amp; sleep window\n" +
+                    "• <b>1-Tap Switch:</b> Manage both businesses seamlessly with zero cross-posting\n\n" +
+                    "Tap below to launch Profiles or message @apklord55 for Lifetime VIP access.";
+            }
+            if (b1t) b1t.value = 'Open Multi-Profile';
+            if (b1u) b1u.value = 'https://t.me/wprelaybot?start=feat_profiles';
+            if (b1s) b1s.value = 'primary';
+            if (b2t) b2t.value = 'Upgrade to VIP';
+            if (b2u) b2u.value = 'https://t.me/apklord55';
+            if (b2s) b2s.value = 'success';
+            if (chkAttach) chkAttach.checked = true;
+
+            selectedChannelPromoBanner = '/promo/multi_profile.png';
+            if (cardBox && cardImg) {
+                cardImg.src = '/promo/multi_profile.png?t=' + Date.now();
+                if (badgeInfo) badgeInfo.innerText = 'WP RELAY • VIP LAUNCH';
+                if (themeInfo) themeInfo.innerText = 'MULTI-PROFILE 1200x630';
+                cardBox.style.display = 'block';
+            }
+            try { tg.HapticFeedback?.impactOccurred('light'); } catch(e){}
+        }
+
         async function adminGenerateChannelPost() {
+            selectedChannelPromoBanner = '';
             const cat = document.getElementById('sel-channel-category')?.value || '';
             const customPrompt = document.getElementById('inp-channel-custom-prompt')?.value.trim() || '';
             const btn = document.getElementById('btn-channel-ai-gen');
@@ -2956,7 +3087,8 @@
                         buttons: buttons,
                         pin: pin,
                         disable_notification: silent,
-                        attach_card: attachCard
+                        attach_card: attachCard,
+                        promo_banner: selectedChannelPromoBanner || ''
                     })
                 });
                 const d = await res.json();
@@ -3254,10 +3386,14 @@
                 };
 
                 // Update header active profile switcher pill & Profiles list row (No Emojis)
+                const profLock = !data.is_admin && (toggles.profiles_unlocked === false || !!profSum.admin_locked);
+                if (profLock) {
+                    activeProfileId = '1';
+                }
                 const pillEl = document.getElementById('active-profile-pill');
                 const pillTextEl = document.getElementById('active-profile-pill-text');
                 if (pillEl && pillTextEl) {
-                    if (profSum.has_multi_profiles) {
+                    if (!profLock && profSum.has_multi_profiles) {
                         pillEl.style.display = 'inline-flex';
                         pillTextEl.innerText = `Profile: ${data.active_profile_name || ('Profile ' + activeProfileId)}`;
                     } else {
@@ -3267,7 +3403,11 @@
                 const profSubEl = document.getElementById('sub-profiles');
                 const profBadgeEl = document.getElementById('badge-profiles');
                 if (profSubEl && profBadgeEl) {
-                    if (!profSum.is_vip) {
+                    if (profLock) {
+                        profSubEl.innerText = 'Locked by Administrator';
+                        profBadgeEl.innerText = 'LOCKED';
+                        profBadgeEl.className = 'chip locked';
+                    } else if (!profSum.is_vip) {
                         profSubEl.innerText = profSum.profile_2_tier_paused
                             ? 'Profile 2 paused (VIP Lifetime required)'
                             : 'VIP (Lifetime PRO) required to create Profile 2';
@@ -3275,7 +3415,7 @@
                         profBadgeEl.className = profSum.profile_2_tier_paused ? 'chip locked' : 'chip pro';
                     } else if (profSum.has_multi_profiles) {
                         profSubEl.innerText = `Active: ${data.active_profile_name || 'Profile 1'} (2 / 2 Profiles)`;
-                        profBadgeEl.innerText = data.active_profile_name || `P${activeProfileId}`;
+                        profBadgeEl.innerText = `P${activeProfileId} ACTIVE`;
                         profBadgeEl.className = 'chip active';
                     } else {
                         profSubEl.innerText = `Active: ${data.active_profile_name || 'Profile 1'} (Tap to create 2nd profile)`;
@@ -3540,8 +3680,8 @@
                 // Update What's New row
                 updateWhatsNewEntryUI(data.whats_new);
 
-                // Strict Gate: if user has multiple profiles, block entry until they pick one
-                if (profSum.has_multi_profiles && !profileGatePicked) {
+                // Strict Gate: if user has multiple profiles (and feature is not admin-locked), block entry until they pick one
+                if (!profLock && profSum.has_multi_profiles && !profileGatePicked) {
                     openProfileGate(false, data);
                     return true;
                 } else {
@@ -4647,7 +4787,7 @@
 
             const imgWrap = document.getElementById('wn-image-wrap');
             const imgEl = document.getElementById('wn-image');
-            if (wn.image_url && /^https?:\/\//i.test(wn.image_url)) {
+            if (wn.image_url && /^(https?:\/\/|\/)/i.test(wn.image_url)) {
                 imgEl.src = wn.image_url;
                 imgWrap.style.display = 'block';
             } else {
@@ -4762,11 +4902,11 @@
                             </div>
                             <div style="flex-shrink:0;">${statusChip}</div>
                         </div>
-                        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; padding-top:10px; border-top:1px solid var(--border-color);">
-                            ${!isActive ? `<button type="button" class="btn-sm-action" style="flex:1; padding:7px 8px; background:var(--accent); color:#fff;" onclick="openProfileInDashboard('${escapeHtml(p.id)}')">Open Profile</button>` : ''}
-                            <button type="button" class="btn-sm-action" style="flex:1; padding:7px 8px;" onclick="startRenameProfile('${escapeHtml(p.id)}')">Rename</button>
-                            ${isP2 ? `<button type="button" class="btn-sm-action" style="flex:1; padding:7px 8px;" onclick="togglePauseProfile2(${!p.manual_paused})">${p.manual_paused ? 'Resume' : 'Pause'}</button>` : ''}
-                            ${isP2 ? `<button type="button" class="btn-sm-action" style="padding:7px 10px; color:#ff453a;" onclick="deleteProfile2()">Delete</button>` : ''}
+                        <div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px; margin-top:10px; padding-top:10px; border-top:1px solid var(--border-color);">
+                            ${!isActive ? `<button type="button" class="btn-sm-action" style="padding:8px 10px; background:var(--accent); color:#fff; white-space:nowrap;" onclick="openProfileInDashboard('${escapeHtml(p.id)}')">Open Profile</button>` : ''}
+                            <button type="button" class="btn-sm-action" style="${(isActive && !isP2) ? 'grid-column:1 / -1;' : ''} padding:8px 10px; white-space:nowrap;" onclick="startRenameProfile('${escapeHtml(p.id)}')">Rename</button>
+                            ${isP2 ? `<button type="button" class="btn-sm-action" style="padding:8px 10px; white-space:nowrap;" onclick="togglePauseProfile2(${!p.manual_paused})">${p.manual_paused ? 'Resume' : 'Pause'}</button>` : ''}
+                            ${isP2 ? `<button type="button" class="btn-sm-action" style="${isActive ? 'grid-column:1 / -1;' : ''} padding:8px 10px; color:#ff453a; white-space:nowrap;" onclick="deleteProfile2()">Delete</button>` : ''}
                         </div>
                         ${renameBox}
                     </div>

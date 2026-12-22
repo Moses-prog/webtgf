@@ -958,6 +958,10 @@ async def _do_execute_forward(message, chat_id, user_data, profile_id="1"):
     def _feat_open(key, default_open=True):
         return is_admin_tenant or bool(toggles.get(key, default_open))
 
+    if pid == "2" and not _feat_open("profiles_unlocked", True):
+        print(f"{prof_tag} Multi-Profile locked by Admin. Halting Profile 2 forward.")
+        return
+
     # --- VOICE NOTE FILTER ---
     if _feat_open("voice_filter_unlocked", True) and (getattr(msg, 'voice', None) or getattr(msg, 'audio', None)) and user_data.get('disable_voicenotes', False):
         print(f"[Tenant {chat_id}] Message is a voice note or audio file. Skipping due to settings.")
@@ -1290,7 +1294,11 @@ async def handle_message(event, chat_id):
                 await asyncio.to_thread(send_telegram_alert, chat_id, freeze_msg, "💎 UNPAUSE FORWARDER ↗", "https://t.me/apklord55")
             return
 
-    active_pids = get_active_profile_ids(chat_id, user_data)
+    try:
+        prof_toggles = get_feature_toggles() or {}
+    except Exception:
+        prof_toggles = {}
+    active_pids = get_active_profile_ids(chat_id, user_data, toggles=prof_toggles)
     candidate_profiles = []
     target_clean_set = set()
     for pid in active_pids:
@@ -1581,7 +1589,11 @@ async def monitor_users():
                     await asyncio.to_thread(save_user_data, chat_id, udata)
                     continue
 
-                for pid in get_active_profile_ids(chat_id, udata):
+                try:
+                    tick_toggles = get_feature_toggles() or {}
+                except Exception:
+                    tick_toggles = {}
+                for pid in get_active_profile_ids(chat_id, udata, toggles=tick_toggles):
                     pview = get_profile_view(udata, pid)
                     prof_tag = f"[Tenant {chat_id}][P{pid}]" if pid != "1" else f"[Tenant {chat_id}]"
 

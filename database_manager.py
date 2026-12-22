@@ -131,14 +131,30 @@ def is_vip_user(chat_id, user_data=None):
     return bool(data.get("is_pro")) and not data.get("pro_expiry")
 
 
+def is_profiles_feature_unlocked(chat_id, toggles=None):
+    admin_id = str(os.getenv("ADMIN_ID", "5628105961")).strip()
+    if admin_id and str(chat_id).strip() == admin_id:
+        return True
+    if toggles is None:
+        try:
+            toggles = get_feature_toggles() or {}
+        except Exception:
+            toggles = {}
+    return bool((toggles or {}).get("profiles_unlocked", True))
+
+
 def has_profile_2(user_data):
     extra = (user_data or {}).get("extra_profiles") if isinstance(user_data, dict) else None
     return isinstance(extra, dict) and isinstance(extra.get("2"), dict)
 
 
-def has_active_multi_profiles(chat_id, user_data=None):
+def has_active_multi_profiles(chat_id, user_data=None, toggles=None):
     data = user_data if isinstance(user_data, dict) else get_user_data(chat_id)
-    return has_profile_2(data) and is_vip_user(chat_id, data)
+    return (
+        has_profile_2(data)
+        and is_vip_user(chat_id, data)
+        and is_profiles_feature_unlocked(chat_id, toggles=toggles)
+    )
 
 
 def get_profile_name(user_data, profile_id="1"):
@@ -154,13 +170,15 @@ def get_profile_name(user_data, profile_id="1"):
     return default_name
 
 
-def is_profile_paused(chat_id, user_data, profile_id="1"):
+def is_profile_paused(chat_id, user_data, profile_id="1", toggles=None):
     pid = normalize_profile_id(profile_id)
     if pid == "1":
         return False
     if not has_profile_2(user_data):
         return True
     if not is_vip_user(chat_id, user_data):
+        return True
+    if not is_profiles_feature_unlocked(chat_id, toggles=toggles):
         return True
     return bool(user_data["extra_profiles"]["2"].get("paused", False))
 
@@ -412,15 +430,20 @@ def find_source_conflict_profile(user_data, channel_raw, target_profile_id="1", 
     return None, None
 
 
-def get_active_profile_ids(chat_id, user_data):
+def get_active_profile_ids(chat_id, user_data, toggles=None):
     ids = ["1"]
-    if has_profile_2(user_data) and is_vip_user(chat_id, user_data):
+    if (
+        is_profiles_feature_unlocked(chat_id, toggles=toggles)
+        and has_profile_2(user_data)
+        and is_vip_user(chat_id, user_data)
+    ):
         if not bool(user_data["extra_profiles"]["2"].get("paused", False)):
             ids.append("2")
     return ids
 
 
-def build_profiles_summary(chat_id, user_data):
+def build_profiles_summary(chat_id, user_data, toggles=None):
+    unlocked = is_profiles_feature_unlocked(chat_id, toggles=toggles)
     vip = is_vip_user(chat_id, user_data)
     p2_exists = has_profile_2(user_data)
     p2_tier_paused = bool(p2_exists and not vip)
@@ -433,6 +456,7 @@ def build_profiles_summary(chat_id, user_data):
             "targets_count": len(p1_view.get("targets") or []),
             "paused": False,
             "tier_paused": False,
+            "admin_locked": False,
             "can_access": True,
         }
     ]
@@ -444,16 +468,18 @@ def build_profiles_summary(chat_id, user_data):
             "name": get_profile_name(user_data, "2"),
             "sources_count": len(p2_view.get("sources") or []),
             "targets_count": len(p2_view.get("targets") or []),
-            "paused": manual_paused or p2_tier_paused,
+            "paused": manual_paused or p2_tier_paused or (not unlocked),
             "manual_paused": manual_paused,
             "tier_paused": p2_tier_paused,
-            "can_access": vip,
+            "admin_locked": (not unlocked),
+            "can_access": bool(vip and unlocked),
         })
     return {
         "is_vip": vip,
+        "admin_locked": (not unlocked),
         "max_profiles": MAX_PROFILES,
         "has_profile_2": p2_exists,
-        "has_multi_profiles": bool(vip and p2_exists),
+        "has_multi_profiles": bool(unlocked and vip and p2_exists),
         "profile_2_tier_paused": p2_tier_paused,
         "profiles": profiles,
     }
@@ -810,9 +836,10 @@ FEATURE_CATALOG = [
         "key": "profiles",
         "label": "Multi-Profile Forwarding [VIP]",
         "bot_cmd": "/profiles",
-        "default_title": "Separate Profiles for VIP Members",
-        "default_msg": "Run two completely separate forwarding profiles on one account (for example Casino and Affiliate) with their own sources, targets, links, word swaps, sleep mode, and drip queues.",
+        "default_title": "Two Businesses. One Bot. Multi-Profile VIP",
+        "default_msg": "Run two completely separate forwarding profiles on one account — keep Casino signals and Affiliate offers 100% isolated with separate sources, targets, links, promo codes, drip queues, and sleep schedules.",
         "default_btn": "Open Profiles",
+        "default_image": "/promo/multi_profile.png",
     },
 ]
 

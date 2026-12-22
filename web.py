@@ -2087,6 +2087,32 @@ def _post_telegram_broadcast_target(bot_token, target_id, msg_text, reply_markup
     )
 
 
+def _resolve_local_promo_image(image_url):
+    """Map an app-local promo/banner path (e.g. /promo/multi_profile.png) to an existing file on disk."""
+    raw = str(image_url or "").strip().split("?", 1)[0]
+    if not raw or raw.startswith(("http://", "https://")):
+        return None
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates = {
+        "/promo/multi_profile.png": os.path.join(base_dir, "static", "multi_profile_vip_banner.png"),
+        "/static/multi_profile_vip_banner.png": os.path.join(base_dir, "static", "multi_profile_vip_banner.png"),
+        "/api/channel_card_preview": os.path.join(base_dir, "visual_card.png"),
+    }
+    path = candidates.get(raw)
+    if path and os.path.exists(path):
+        return path
+    return None
+
+
+@app.route('/promo/multi_profile.png', methods=['GET'])
+def api_promo_multi_profile_banner():
+    banner_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'multi_profile_vip_banner.png')
+    if os.path.exists(banner_path):
+        from flask import send_file
+        return send_file(banner_path, mimetype='image/png')
+    return jsonify({"error": "Promo banner not found"}), 404
+
+
 @app.route('/api/admin_broadcast', methods=['POST'])
 def api_admin_broadcast():
     auth_user = get_authenticated_user()
@@ -2126,6 +2152,17 @@ def api_admin_broadcast():
 
     if not msg_text:
         return jsonify({"error": "Message cannot be empty"}), 400
+
+    if not image_bytes and image_url:
+        local_promo = _resolve_local_promo_image(image_url)
+        if local_promo:
+            try:
+                with open(local_promo, "rb") as _pf:
+                    image_bytes = _pf.read()
+                image_filename = os.path.basename(local_promo)
+                image_mime = "image/png"
+            except Exception:
+                pass
 
     bot_token = os.getenv('BOT_TOKEN')
     if not bot_token:
@@ -2276,6 +2313,14 @@ def api_admin_whats_new():
                         {"text": f"🚀 {saved['button_text']}", "callback_data": f"goto_feat:{saved['feature_key']}"}
                     ]]
                 }
+                local_img_path = _resolve_local_promo_image(saved['image_url'])
+                local_img_bytes = None
+                if local_img_path:
+                    try:
+                        with open(local_img_path, "rb") as _lf:
+                            local_img_bytes = _lf.read()
+                    except Exception:
+                        local_img_bytes = None
                 sent_cnt = 0
                 fail_cnt = 0
                 for t in unique_targets:
@@ -2285,7 +2330,9 @@ def api_admin_whats_new():
                             target_id=t,
                             msg_text=announcement_html,
                             reply_markup=bot_reply_markup,
-                            image_url=saved['image_url'] if saved['image_url'].startswith(('http://', 'https://')) else None,
+                            image_bytes=local_img_bytes,
+                            image_filename=os.path.basename(local_img_path) if local_img_path else "promo.png",
+                            image_url=saved['image_url'] if saved['image_url'].startswith(('http://', 'https://')) else "",
                         )
                         if resp.status_code == 200:
                             sent_cnt += 1
@@ -2301,12 +2348,13 @@ def api_admin_whats_new():
                 bot_info = channel_engine.get_bot_status() if bot_token else {}
                 bot_uname = str(bot_info.get('username') or channel_engine.DEFAULT_BOT_USERNAME).lstrip('@')
                 deep_link = f"https://t.me/{bot_uname}?start=feat_{saved['feature_key']}"
+                ch_img_path = _resolve_local_promo_image(saved['image_url'])
                 ch_res = channel_engine.publish_to_channel(
                     text=announcement_html,
                     buttons=[{"text": f"🚀 {saved['button_text']}", "url": deep_link, "style": "primary"}],
                     pin=channel_pin,
                     target_channel=channel_target,
-                    image_path=None,
+                    image_path=ch_img_path,
                 )
                 result["channel_broadcast"] = ch_res
             except Exception as ch_err:
@@ -2490,8 +2538,13 @@ def api_admin_channel_post():
     pin = bool(data.get('pin', False))
     silent = bool(data.get('disable_notification', False))
     attach_card = bool(data.get('attach_card', True))
+    promo_banner = str(data.get('promo_banner', '') or '').strip()
     card_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "visual_card.png")
-    image_path = card_file if attach_card and os.path.exists(card_file) else None
+    custom_banner_file = _resolve_local_promo_image(promo_banner) if promo_banner else None
+    if attach_card:
+        image_path = custom_banner_file if custom_banner_file else (card_file if os.path.exists(card_file) else None)
+    else:
+        image_path = None
 
     try:
         import channel_engine
@@ -2686,6 +2739,7 @@ def check_feature_access(user_id, feature_key=None, requires_pro=True):
         'word_swap_unlocked',
         'smart_delay_unlocked',
         'voice_filter_unlocked',
+        'profiles_unlocked',
         'official_channel_reminders_enabled',
     }
     if feature_key:
@@ -2704,11 +2758,18 @@ def check_feature_access(user_id, feature_key=None, requires_pro=True):
 
 # --- SYNCHRONIZED NATIVE BOT BACKEND API ROUTES ---
 
-def _resolve_request_profile_id(user_id, root_data, raw_profile_id, allow_non_vip_fallback=False):
-    from database_manager import normalize_profile_id, is_vip_user, has_profile_2
+def _resolve_request_profile_id(user_id, root_data, raw_profile_id, allow_non_vip_fallback=False, toggles=None):
+    from database_manager import normalize_profile_id, is_vip_user, has_profile_2, is_profiles_feature_unlocked
     pid = normalize_profile_id(raw_profile_id)
     if pid == "1":
         return "1", None
+    if not is_profiles_feature_unlocked(user_id, toggles=toggles):
+        if allow_non_vip_fallback:
+            return "1", None
+        return None, (jsonify({
+            "error": "This feature is currently locked by the Admin.",
+            "admin_locked": True,
+        }), 403)
     if not is_vip_user(user_id, root_data):
         if allow_non_vip_fallback:
             return "1", None
@@ -2729,9 +2790,10 @@ def api_profiles():
     user_id, err = check_permission(requested_user, allow_paused=True)
     if err:
         return err
-    from database_manager import get_user_data, build_profiles_summary
+    from database_manager import get_user_data, get_feature_toggles, build_profiles_summary
     root_data = get_user_data(user_id)
-    summary = build_profiles_summary(user_id, root_data)
+    toggles = get_feature_toggles() or {}
+    summary = build_profiles_summary(user_id, root_data, toggles=toggles)
     return jsonify({"success": True, **summary})
 
 
@@ -2742,6 +2804,10 @@ def api_manage_profile():
     user_id, err = check_permission(requested_user)
     if err:
         return err
+
+    lock_err = check_feature_access(user_id, 'profiles_unlocked', requires_pro=False)
+    if lock_err:
+        return lock_err
 
     action = str(data.get('action') or '').strip().lower()
     from database_manager import (
@@ -2839,10 +2905,10 @@ def api_user_status():
     )
     import channel_engine
     root_data = get_user_data(user_id)
-    active_pid, _ = _resolve_request_profile_id(user_id, root_data, request.args.get('profile_id'), allow_non_vip_fallback=True)
-    user_data = get_profile_view(root_data, active_pid)
-    profiles_summary = build_profiles_summary(user_id, root_data)
     toggles = get_feature_toggles() or {}
+    active_pid, _ = _resolve_request_profile_id(user_id, root_data, request.args.get('profile_id'), allow_non_vip_fallback=True, toggles=toggles)
+    user_data = get_profile_view(root_data, active_pid)
+    profiles_summary = build_profiles_summary(user_id, root_data, toggles=toggles)
     whats_new = get_whats_new() or {}
     
     has_session = bool(root_data.get('session_string'))
