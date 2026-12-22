@@ -68,7 +68,11 @@ from telethon.errors import (
     SessionRevokedError, SessionExpiredError, UserDeactivatedBanError
 )
 
-from database_manager import get_all_users, get_user_data, save_user_data, save_message_map, get_feature_toggles
+from database_manager import (
+    get_all_users, get_user_data, save_user_data, save_message_map, get_feature_toggles,
+    get_active_profile_ids, get_profile_view, get_profile_name, update_profile_fields,
+    normalize_profile_id,
+)
 
 active_clients = {}
 tenant_cooldowns = {}
@@ -851,8 +855,8 @@ def is_mines_signal_post(raw_text, modified_text="", user_data=None):
     return False
 
 
-def select_signal_image_for_post(chat_id, user_data):
-    """Select an image from the tenant's Mines signal image pool (non-repeating by default)."""
+def select_signal_image_for_post(chat_id, user_data, profile_id="1"):
+    """Select an image from the tenant profile's Mines signal image pool (non-repeating by default)."""
     from database_manager import resolve_signal_image_target
     if not isinstance(user_data, dict) or not user_data.get("signal_image_enabled", False):
         return None
@@ -869,7 +873,8 @@ def select_signal_image_for_post(chat_id, user_data):
         return None
 
     mode = str(user_data.get("signal_image_mode") or "random").strip().lower()
-    key = str(chat_id)
+    pid = normalize_profile_id(profile_id)
+    key = str(chat_id) if pid == "1" else f"{chat_id}:p{pid}"
     state = _signal_picker_state.setdefault(
         key,
         {"idx": int(user_data.get("signal_image_index", 0) or 0), "last_id": None}
@@ -913,18 +918,21 @@ def select_signal_image_for_post(chat_id, user_data):
     return target_map[chosen_id]
 
 
-async def execute_forward(message, chat_id, user_data):
+async def execute_forward(message, chat_id, user_data, profile_id="1"):
     async with forward_semaphore:
         try:
-            return await _do_execute_forward(message, chat_id, user_data)
+            return await _do_execute_forward(message, chat_id, user_data, profile_id=profile_id)
         except Exception as e:
             print(f"[Tenant {chat_id}] Error in execute_forward: {type(e).__name__}: {e}")
             import traceback
             traceback.print_exc()
 
-async def _do_execute_forward(message, chat_id, user_data):
+async def _do_execute_forward(message, chat_id, user_data, profile_id="1"):
     import os
     from database_manager import save_user_data
+
+    pid = normalize_profile_id(profile_id)
+    prof_tag = f"[Tenant {chat_id}][P{pid}]" if pid != "1" else f"[Tenant {chat_id}]"
 
     if isinstance(message, list):
         if not message:
@@ -935,7 +943,7 @@ async def _do_execute_forward(message, chat_id, user_data):
 
     target_channels = user_data.get('targets', [])
     admin_id = str(os.getenv("ADMIN_ID", "5628105961"))
-    if str(chat_id) == admin_id and not target_channels:
+    if pid == "1" and str(chat_id) == admin_id and not target_channels:
         env_targets = os.getenv("TARGET_CHANNELS") or os.getenv("TARGET_CHANNEL")
         if env_targets:
             target_channels = [t.strip() for t in env_targets.split(",") if t.strip()]
@@ -983,7 +991,7 @@ async def _do_execute_forward(message, chat_id, user_data):
 
     signal_image_applied = False
     if _feat_open("signal_images_unlocked", True) and not is_video and is_mines_signal_post(raw_msg_text, modified_text, user_data):
-        selected_signal_media = select_signal_image_for_post(chat_id, user_data)
+        selected_signal_media = select_signal_image_for_post(chat_id, user_data, profile_id=pid)
         if selected_signal_media:
             signal_image_applied = True
             is_photo = True
@@ -1062,10 +1070,10 @@ async def _do_execute_forward(message, chat_id, user_data):
     fwd_msg_id = getattr(msg, 'id', None)
     if fwd_msg_id:
         fwd_origin = get_canonical_id(getattr(msg, 'chat_id', None) or getattr(msg, 'peer_id', None))
-        fwd_key = f"fwd_{chat_id}_{fwd_origin}_{fwd_msg_id}"
+        fwd_key = f"fwd_{chat_id}_p{pid}_{fwd_origin}_{fwd_msg_id}"
         if fwd_key in processed_messages_cache:
             if time.time() - processed_messages_cache[fwd_key] < 180:
-                print(f"[Tenant {chat_id}] Message {fwd_msg_id} was already forwarded to targets. Skipping duplicate.")
+                print(f"{prof_tag} Message {fwd_msg_id} was already forwarded to targets. Skipping duplicate.")
                 return
         processed_messages_cache[fwd_key] = time.time()
 
@@ -1207,6 +1215,56 @@ async def _do_execute_forward(message, chat_id, user_data):
         trim_memory()
 
 
+def _match_source_channel(source_channels, incoming_variants, incoming_uname, cache, incoming_str, chat_id):
+    for src in source_channels:
+        src_str = str(src).strip()
+        if not src_str:
+            continue
+
+        # A) Direct ID match
+        if src_str in incoming_variants or src_str.lstrip('-') in {v.lstrip('-') for v in incoming_variants}:
+            print(f"[Tenant {chat_id}] [MATCH-ID] {src_str} matched {incoming_str}")
+            return True
+
+        # B) Match via entity cache
+        src_lower = src_str.lower().strip()
+        if src_lower in cache:
+            resolved_id = cache[src_lower] if isinstance(cache[src_lower], int) else getattr(cache[src_lower], 'id', None)
+            if resolved_id and (str(resolved_id) in incoming_variants or str(resolved_id).lstrip('-') in {v.lstrip('-') for v in incoming_variants}):
+                print(f"[Tenant {chat_id}] [MATCH-CACHE] {src_str} ({resolved_id}) matched {incoming_str}")
+                return True
+
+        # C) Telegram URL / Invite Link
+        m_c = re.search(r't\.me/c/(\d+)', src_str)
+        if m_c:
+            c_digits = m_c.group(1)
+            c_full = f"-100{c_digits}"
+            if c_full in incoming_variants or c_digits in incoming_variants:
+                print(f"[Tenant {chat_id}] [MATCH-URL-C] {src_str} matched {incoming_str}")
+                return True
+
+        m_pub = re.search(r't\.me/([a-zA-Z0-9_]+)', src_str)
+        if m_pub and not src_str.startswith('t.me/+') and '/+' not in src_str and '/joinchat/' not in src_str:
+            extracted_uname = m_pub.group(1).lower()
+            if incoming_uname and (extracted_uname == incoming_uname or f"@{extracted_uname}" == incoming_uname):
+                print(f"[Tenant {chat_id}] [MATCH-URL-PUB] {src_str} matched @{incoming_uname}")
+                return True
+
+        # Known invite link for WP Community
+        if '+vYdMOKg3Gl5hMTNk' in src_str or 'vYdMOKg3Gl5hMTNk' in src_str:
+            if incoming_str in {'-1002257843688', '2257843688'}:
+                print(f"[Tenant {chat_id}] [MATCH-INVITE-LINK] {src_str} matched {incoming_str}")
+                return True
+
+        # D) Username match
+        src_uname = src_lower.lstrip('@')
+        if incoming_uname and (src_uname == incoming_uname or src_lower == f"@{incoming_uname}"):
+            print(f"[Tenant {chat_id}] [MATCH-USERNAME] {src_str} matched @{incoming_uname}")
+            return True
+
+    return False
+
+
 async def handle_message(event, chat_id):
     print(f"[DEBUG-ALL-MESSAGES] Tenant {chat_id} received message from {event.chat_id}")
     from database_manager import save_user_data
@@ -1232,39 +1290,44 @@ async def handle_message(event, chat_id):
                 await asyncio.to_thread(send_telegram_alert, chat_id, freeze_msg, "💎 UNPAUSE FORWARDER ↗", "https://t.me/apklord55")
             return
 
-    source_channels = user_data.get('sources', [])
-    target_channels = user_data.get('targets', [])
+    active_pids = get_active_profile_ids(chat_id, user_data)
+    candidate_profiles = []
+    target_clean_set = set()
+    for pid in active_pids:
+        pview = get_profile_view(user_data, pid)
+        src_list = list(pview.get('sources', []) or [])
+        tgt_list = list(pview.get('targets', []) or [])
+        # If Admin has empty sources/targets in DB, fall back to .env (Profile 1 only)
+        if pid == "1" and str(chat_id) == admin_id:
+            if not src_list and os.getenv("SOURCE_CHANNELS"):
+                src_list = [s.strip() for s in os.getenv("SOURCE_CHANNELS").split(",") if s.strip()]
+            if not tgt_list and (os.getenv("TARGET_CHANNELS") or os.getenv("TARGET_CHANNEL")):
+                env_targets = os.getenv("TARGET_CHANNELS") or os.getenv("TARGET_CHANNEL")
+                tgt_list = [t.strip() for t in env_targets.split(",") if t.strip()]
+            pview['sources'] = src_list
+            pview['targets'] = tgt_list
+        for t in tgt_list:
+            ts = str(t).strip()
+            if not ts:
+                continue
+            target_clean_set.add(ts)
+            target_clean_set.add(ts.lstrip('-'))
+            if ts.startswith('-100'):
+                target_clean_set.add(ts[4:])
+            elif ts.lstrip('-').isdigit():
+                target_clean_set.add(f"-100{ts.lstrip('-')}")
+        if src_list and tgt_list:
+            candidate_profiles.append((pid, pview))
 
-    # If Admin has empty sources/targets in DB, fall back to .env
-    if str(chat_id) == admin_id:
-        if not source_channels and os.getenv("SOURCE_CHANNELS"):
-            source_channels = [s.strip() for s in os.getenv("SOURCE_CHANNELS").split(",") if s.strip()]
-        if not target_channels and (os.getenv("TARGET_CHANNELS") or os.getenv("TARGET_CHANNEL")):
-            env_targets = os.getenv("TARGET_CHANNELS") or os.getenv("TARGET_CHANNEL")
-            target_channels = [t.strip() for t in env_targets.split(",") if t.strip()]
-
-    if not source_channels or not target_channels:
+    if not candidate_profiles:
         return
 
-    # Loop prevention: Ignore messages originating from one of the tenant's target channels
+    # Loop prevention: Ignore messages originating from any of the tenant's active target channels
     incoming_id = event.chat_id
     incoming_str = str(incoming_id)
-    target_clean_set = set()
-    for t in target_channels:
-        ts = str(t).strip()
-        if not ts:
-            continue
-        target_clean_set.add(ts)
-        target_clean_set.add(ts.lstrip('-'))
-        if ts.startswith('-100'):
-            target_clean_set.add(ts[4:])
-        elif ts.lstrip('-').isdigit():
-            target_clean_set.add(f"-100{ts.lstrip('-')}")
-
     if incoming_str in target_clean_set or incoming_str.lstrip('-') in target_clean_set:
         return
 
-    is_source = False
     # Build all possible representations of the incoming channel ID
     incoming_variants = {incoming_str}
     if incoming_str.startswith('-100'):
@@ -1288,59 +1351,15 @@ async def handle_message(event, chat_id):
     client = active_clients.get(chat_id)
     cache = getattr(client, '_channel_cache', {}) if client else {}
 
-    for src in source_channels:
-        src_str = str(src).strip()
-        if not src_str:
-            continue
-
-        # A) Direct ID match
-        if src_str in incoming_variants or src_str.lstrip('-') in {v.lstrip('-') for v in incoming_variants}:
-            is_source = True
-            print(f"[Tenant {chat_id}] [MATCH-ID] {src_str} matched {incoming_str}")
+    matched_pid = None
+    matched_view = None
+    for pid, pview in candidate_profiles:
+        if _match_source_channel(pview.get('sources', []), incoming_variants, incoming_uname, cache, incoming_str, chat_id):
+            matched_pid = pid
+            matched_view = pview
             break
 
-        # B) Match via entity cache
-        src_lower = src_str.lower().strip()
-        if src_lower in cache:
-            resolved_id = cache[src_lower] if isinstance(cache[src_lower], int) else getattr(cache[src_lower], 'id', None)
-            if resolved_id and (str(resolved_id) in incoming_variants or str(resolved_id).lstrip('-') in {v.lstrip('-') for v in incoming_variants}):
-                is_source = True
-                print(f"[Tenant {chat_id}] [MATCH-CACHE] {src_str} ({resolved_id}) matched {incoming_str}")
-                break
-
-        # C) Telegram URL / Invite Link
-        m_c = re.search(r't\.me/c/(\d+)', src_str)
-        if m_c:
-            c_digits = m_c.group(1)
-            c_full = f"-100{c_digits}"
-            if c_full in incoming_variants or c_digits in incoming_variants:
-                is_source = True
-                print(f"[Tenant {chat_id}] [MATCH-URL-C] {src_str} matched {incoming_str}")
-                break
-
-        m_pub = re.search(r't\.me/([a-zA-Z0-9_]+)', src_str)
-        if m_pub and not src_str.startswith('t.me/+') and '/+' not in src_str and '/joinchat/' not in src_str:
-            extracted_uname = m_pub.group(1).lower()
-            if incoming_uname and (extracted_uname == incoming_uname or f"@{extracted_uname}" == incoming_uname):
-                is_source = True
-                print(f"[Tenant {chat_id}] [MATCH-URL-PUB] {src_str} matched @{incoming_uname}")
-                break
-
-        # Known invite link for WP Community
-        if '+vYdMOKg3Gl5hMTNk' in src_str or 'vYdMOKg3Gl5hMTNk' in src_str:
-            if incoming_str in {'-1002257843688', '2257843688'}:
-                is_source = True
-                print(f"[Tenant {chat_id}] [MATCH-INVITE-LINK] {src_str} matched {incoming_str}")
-                break
-
-        # D) Username match
-        src_uname = src_lower.lstrip('@')
-        if incoming_uname and (src_uname == incoming_uname or src_lower == f"@{incoming_uname}"):
-            is_source = True
-            print(f"[Tenant {chat_id}] [MATCH-USERNAME] {src_str} matched @{incoming_uname}")
-            break
-
-    if not is_source:
+    if not matched_pid or not matched_view:
         return
         
     msg_id = getattr(event.message, 'id', None)
@@ -1348,15 +1367,16 @@ async def handle_message(event, chat_id):
         print(f"[Tenant {chat_id}] Ignoring DUPLICATE message {msg_id} from {event.chat_id}")
         return
 
-    print(f"[Tenant {chat_id}] Received message from source: {event.chat_id}")
+    prof_label = get_profile_name(user_data, matched_pid)
+    print(f"[Tenant {chat_id}][Profile:{prof_label}] Received message from source: {event.chat_id}")
     
-    drip_interval = user_data.get("drip_interval", 0)
-    in_sleep = is_in_sleep_mode(user_data)
+    drip_interval = matched_view.get("drip_interval", 0)
+    in_sleep = is_in_sleep_mode(matched_view)
     
     if (drip_interval and drip_interval > 0) or in_sleep:
-        queue = user_data.get("drip_queue", [])
+        queue = list(matched_view.get("drip_queue", []) or [])
         if any(item.get("msg_id") == event.message.id and get_canonical_id(item.get("source_chat_id")) == get_canonical_id(event.chat_id) for item in queue):
-            print(f"[Tenant {chat_id}] Message {event.message.id} is already in drip queue. Skipping duplicate queueing.")
+            print(f"[Tenant {chat_id}][Profile:{prof_label}] Message {event.message.id} is already in drip queue. Skipping duplicate queueing.")
             return
 
         preview = event.message.text[:50] + "..." if event.message.text else "[Media/No Text]"
@@ -1366,13 +1386,12 @@ async def handle_message(event, chat_id):
             "preview": preview,
             "added_at": time.time()
         })
-        user_data["drip_queue"] = queue
-        await asyncio.to_thread(save_user_data, chat_id, user_data)
+        await asyncio.to_thread(update_profile_fields, chat_id, matched_pid, {"drip_queue": queue})
         reason = "Sleep Mode" if in_sleep else "Drip Posting"
-        print(f"[Tenant {chat_id}] Message queued for {reason}. (Queue size: {len(queue)})")
+        print(f"[Tenant {chat_id}][Profile:{prof_label}] Message queued for {reason}. (Queue size: {len(queue)})")
         return
 
-    await execute_forward(event.message, chat_id, user_data)
+    await execute_forward(event.message, chat_id, matched_view, profile_id=matched_pid)
         
 import uuid
 import signal
@@ -1562,91 +1581,94 @@ async def monitor_users():
                     await asyncio.to_thread(save_user_data, chat_id, udata)
                     continue
 
-                interval = udata.get("drip_interval", 0)
-                queue = udata.get("drip_queue", [])
-                
-                if queue and not is_in_sleep_mode(udata):
-                    admin_id = str(os.getenv("ADMIN_ID", "5628105961"))
-                    if str(chat_id) != admin_id and (udata.get('pro_paused') or (udata.get('pro_expired_at') and not udata.get('is_pro'))):
-                        continue
-                    last_drip = udata.get("last_drip_time", 0)
+                for pid in get_active_profile_ids(chat_id, udata):
+                    pview = get_profile_view(udata, pid)
+                    prof_tag = f"[Tenant {chat_id}][P{pid}]" if pid != "1" else f"[Tenant {chat_id}]"
+
+                    interval = pview.get("drip_interval", 0)
+                    queue = list(pview.get("drip_queue", []) or [])
                     
-                    # interval is stored in seconds directly
-                    eff_interval = interval if interval > 0 else 2
-                    
-                    if time.time() - last_drip >= eff_interval:
-                        item = queue.pop(0)
-                        udata["last_drip_time"] = time.time()
-                        udata["drip_queue"] = queue
-                        await asyncio.to_thread(save_user_data, chat_id, udata)
+                    if queue and not is_in_sleep_mode(pview):
+                        admin_id = str(os.getenv("ADMIN_ID", "5628105961"))
+                        if str(chat_id) != admin_id and (udata.get('pro_paused') or (udata.get('pro_expired_at') and not udata.get('is_pro'))):
+                            continue
+                        last_drip = pview.get("last_drip_time", 0)
                         
-                        print(f"[Tenant {chat_id}] Popping queued message {item['msg_id']}...")
-                        try:
-                            msgs = await client.get_messages(item["source_chat_id"], ids=item["msg_id"])
-                            if msgs:
-                                asyncio.create_task(execute_forward(msgs, chat_id, udata))
-                        except Exception as e:
-                            print(f"[Tenant {chat_id}] Failed to fetch queued message: {e}")
+                        # interval is stored in seconds directly
+                        eff_interval = interval if interval > 0 else 2
+                        
+                        if time.time() - last_drip >= eff_interval:
+                            item = queue.pop(0)
+                            now_drip = time.time()
+                            pview["last_drip_time"] = now_drip
+                            pview["drip_queue"] = queue
+                            await asyncio.to_thread(update_profile_fields, chat_id, pid, {"last_drip_time": now_drip, "drip_queue": queue})
+                            
+                            print(f"{prof_tag} Popping queued message {item['msg_id']}...")
+                            try:
+                                msgs = await client.get_messages(item["source_chat_id"], ids=item["msg_id"])
+                                if msgs:
+                                    asyncio.create_task(execute_forward(msgs, chat_id, pview, profile_id=pid))
+                            except Exception as e:
+                                print(f"{prof_tag} Failed to fetch queued message: {e}")
 
-                # --- Process Pending Manual Wipes ---
-                pending_wipe = udata.get("pending_wipe")
-                if pending_wipe:
-                    print(f"[Tenant {chat_id}] Executing wipe: {pending_wipe}")
-                    targets = udata.get("targets", [])
-                    for t in targets:
-                        try:
-                            tc = int(t) if str(t).lstrip("-").isdigit() else t
-                            if pending_wipe == "10":
-                                msgs_list = await client.get_messages(tc, limit=10)
-                                if msgs_list:
-                                    await client.delete_messages(tc, [m.id for m in msgs_list])
-                            elif pending_wipe == "50":
-                                msgs_list = await client.get_messages(tc, limit=50)
-                                if msgs_list:
-                                    await client.delete_messages(tc, [m.id for m in msgs_list])
-                            elif pending_wipe == "today":
-                                import datetime
-                                today_start = datetime.datetime.now(datetime.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-                                ids_to_del = []
-                                async for msg in client.iter_messages(tc, limit=100):
-                                    if msg.date and msg.date >= today_start:
-                                        ids_to_del.append(msg.id)
-                                    else:
-                                        break
-                                for i in range(0, len(ids_to_del), 100):
-                                    await client.delete_messages(tc, ids_to_del[i:i+100])
-                            print(f"[Tenant {chat_id}] Wipe '{pending_wipe}' done for {tc}")
-                        except Exception as e:
-                            print(f"[Tenant {chat_id}] Wipe failed for {t}: {e}")
-                    udata["pending_wipe"] = None
-                    await asyncio.to_thread(save_user_data, chat_id, udata)
-                    trim_memory()
-
-                # --- Process Auto-Delete Rolling Window ---
-                auto_limit = udata.get("auto_delete_limit", 0)
-                if auto_limit > 0:
-                    last_clean = udata.get("last_auto_clean", 0)
-                    if time.time() - last_clean > 300:
-                        targets = udata.get("targets", [])
+                    # --- Process Pending Manual Wipes ---
+                    pending_wipe = pview.get("pending_wipe")
+                    if pending_wipe:
+                        print(f"{prof_tag} Executing wipe: {pending_wipe}")
+                        targets = pview.get("targets", [])
                         for t in targets:
                             try:
                                 tc = int(t) if str(t).lstrip("-").isdigit() else t
-                                ids_to_del = []
-                                count = 0
-                                max_fetch = min(auto_limit + 100, 200)
-                                async for msg in client.iter_messages(tc, limit=max_fetch):
-                                    count += 1
-                                    if count > auto_limit:
-                                        ids_to_del.append(msg.id)
-                                for i in range(0, len(ids_to_del), 100):
-                                    await client.delete_messages(tc, ids_to_del[i:i+100])
-                                if ids_to_del:
-                                    print(f"[Tenant {chat_id}] Auto-deleted {len(ids_to_del)} old msgs in {tc}")
+                                if pending_wipe == "10":
+                                    msgs_list = await client.get_messages(tc, limit=10)
+                                    if msgs_list:
+                                        await client.delete_messages(tc, [m.id for m in msgs_list])
+                                elif pending_wipe == "50":
+                                    msgs_list = await client.get_messages(tc, limit=50)
+                                    if msgs_list:
+                                        await client.delete_messages(tc, [m.id for m in msgs_list])
+                                elif pending_wipe == "today":
+                                    import datetime
+                                    today_start = datetime.datetime.now(datetime.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+                                    ids_to_del = []
+                                    async for msg in client.iter_messages(tc, limit=100):
+                                        if msg.date and msg.date >= today_start:
+                                            ids_to_del.append(msg.id)
+                                        else:
+                                            break
+                                    for i in range(0, len(ids_to_del), 100):
+                                        await client.delete_messages(tc, ids_to_del[i:i+100])
+                                print(f"{prof_tag} Wipe '{pending_wipe}' done for {tc}")
                             except Exception as e:
-                                print(f"[Tenant {chat_id}] Auto-delete failed for {t}: {e}")
-                        udata["last_auto_clean"] = time.time()
-                        await asyncio.to_thread(save_user_data, chat_id, udata)
+                                print(f"{prof_tag} Wipe failed for {t}: {e}")
+                        await asyncio.to_thread(update_profile_fields, chat_id, pid, {"pending_wipe": None})
                         trim_memory()
+
+                    # --- Process Auto-Delete Rolling Window ---
+                    auto_limit = pview.get("auto_delete_limit", 0)
+                    if auto_limit > 0:
+                        last_clean = pview.get("last_auto_clean", 0)
+                        if time.time() - last_clean > 300:
+                            targets = pview.get("targets", [])
+                            for t in targets:
+                                try:
+                                    tc = int(t) if str(t).lstrip("-").isdigit() else t
+                                    ids_to_del = []
+                                    count = 0
+                                    max_fetch = min(auto_limit + 100, 200)
+                                    async for msg in client.iter_messages(tc, limit=max_fetch):
+                                        count += 1
+                                        if count > auto_limit:
+                                            ids_to_del.append(msg.id)
+                                    for i in range(0, len(ids_to_del), 100):
+                                        await client.delete_messages(tc, ids_to_del[i:i+100])
+                                    if ids_to_del:
+                                        print(f"{prof_tag} Auto-deleted {len(ids_to_del)} old msgs in {tc}")
+                                except Exception as e:
+                                    print(f"{prof_tag} Auto-delete failed for {t}: {e}")
+                            await asyncio.to_thread(update_profile_fields, chat_id, pid, {"last_auto_clean": time.time()})
+                            trim_memory()
 
             # Start new clients
             for chat_id in all_users:

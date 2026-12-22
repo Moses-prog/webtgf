@@ -150,6 +150,40 @@
         .badge.connected { background: rgba(48, 209, 88, 0.15); color: var(--success); }
         .badge.disconnected { background: rgba(255, 69, 58, 0.15); color: #ff453a; }
 
+        /* Profile Picker Gate & Switcher (No Emojis) */
+        .profile-pill-btn {
+            background: rgba(10, 132, 255, 0.12);
+            color: var(--accent);
+            border: 1px solid rgba(10, 132, 255, 0.28);
+            padding: 5px 11px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            display: none;
+            align-items: center;
+            gap: 6px;
+            max-width: calc(100% - 32px);
+        }
+        .profile-pill-btn:active { opacity: 0.8; }
+        .profile-gate-card {
+            background: var(--bg-color);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            cursor: pointer;
+            text-align: left;
+            width: 100%;
+            min-width: 0;
+            transition: border-color 0.15s, transform 0.1s;
+        }
+        .profile-gate-card:hover { border-color: var(--accent); }
+        .profile-gate-card:active { transform: scale(0.98); }
+
         /* Inspection Banner */
         .inspect-banner {
             background: var(--card-bg);
@@ -596,6 +630,12 @@
             <div id="conn-badge" class="badge disconnected skeleton">Status</div>
             <div id="lock-btn" class="badge free" onclick="lockStudio()" style="cursor:pointer;" title="Lock Dashboard"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg> Lock</div>
         </div>
+        <div style="margin-top: 10px; display: flex; justify-content: center;">
+            <button type="button" id="active-profile-pill" class="profile-pill-btn" onclick="openProfileGate(true)">
+                <span id="active-profile-pill-text">Profile: Profile 1</span>
+                <span style="opacity:0.75; font-size:11px;">&middot; Switch</span>
+            </button>
+        </div>
     </div>
 
     <!-- Inspection Bar (Admin Only) -->
@@ -676,6 +716,18 @@
     <!-- 1. ROUTING & CHANNELS -->
     <div class="section-label">Routing & Channels</div>
     <div class="list-group">
+        <div class="list-item" id="row-profiles" onclick="openModal('profiles')">
+            <div class="icon-box"><svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg></div>
+            <div class="item-text">
+                <div class="item-title">Profiles</div>
+                <div class="item-subtitle" id="sub-profiles">Separate setups for VIP members</div>
+            </div>
+            <div class="item-right">
+                <span class="chip" id="badge-profiles">VIP</span>
+                <svg class="chevron" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </div>
+        </div>
+
         <div class="list-item" onclick="openModal('sources')">
             <div class="icon-box"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="12 8 8 12 12 16"></polyline><line x1="16" y1="12" x2="8" y2="12"></line></svg></div>
             <div class="item-text">
@@ -1029,6 +1081,20 @@
         </div>
     </div>
 
+    <!-- PROFILE PICKER GATE (SHOWN BEFORE DASHBOARD WHEN USER HAS MULTIPLE PROFILES, NO EMOJIS) -->
+    <div id="profile-gate-overlay" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.88); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); z-index: 99950; align-items: center; justify-content: center; padding: 18px;">
+        <div style="background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 16px; padding: 22px; width: 100%; max-width: 380px; box-shadow: 0 20px 50px rgba(0,0,0,0.45);">
+            <div style="text-align: center; margin-bottom: 16px;">
+                <h2 style="font-size: 18px; font-weight: 700; color: var(--text-main); margin-bottom: 4px;">Choose a Profile</h2>
+                <p id="profile-gate-sub" style="font-size: 13px; color: var(--text-muted); line-height: 1.4;">
+                    Select which forwarding profile to open before continuing.
+                </p>
+            </div>
+            <div id="profile-gate-list" style="display: flex; flex-direction: column; gap: 10px;"></div>
+            <div id="profile-gate-admin-bar" style="display: none; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-color); text-align: center;"></div>
+        </div>
+    </div>
+
     <!-- SECURITY LOCK SCREEN -->
     <div id="lock-screen" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.85); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); z-index: 99999; display: flex; align-items: center; justify-content: center; padding: 20px;">
         <div style="background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 16px; padding: 24px; width: 100%; max-width: 360px; text-align: center;">
@@ -1062,6 +1128,90 @@
         let inspectedTenantId = null;
         let adminCachedData = null;
         let currentAdminTab = 'overview';
+        let activeProfileId = '1';
+        let profileGatePicked = false;
+        let renamingProfileId = null;
+
+        function stripEmojisClient(raw) {
+            return String(raw || '')
+                .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{2B00}-\u{2BFF}\u{1F1E6}-\u{1F1FF}\u{2190}-\u{21FF}\u{25A0}-\u{25FF}\u{2900}-\u{297F}\u200D\uFE0E\uFE0F\u20E3\u3030\u303D\u3297\u3299]/gu, '')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 24);
+        }
+
+        function openProfileGate(allowClose = false, dataOverride = null) {
+            const d = dataOverride || currentUserData || {};
+            const summary = d.profiles_summary || { profiles: [] };
+            const listEl = document.getElementById('profile-gate-list');
+            const subEl = document.getElementById('profile-gate-sub');
+            const overlay = document.getElementById('profile-gate-overlay');
+            const adminBar = document.getElementById('profile-gate-admin-bar');
+            if (!listEl || !overlay) return;
+
+            if (subEl) {
+                subEl.innerText = allowClose
+                    ? 'Switch to another profile. Each profile keeps its own sources, targets, links, and schedule.'
+                    : 'Select which forwarding profile to open before continuing.';
+            }
+
+            const profiles = Array.isArray(summary.profiles) ? summary.profiles : [];
+            listEl.innerHTML = profiles.map(p => {
+                const isSelected = profileGatePicked && String(p.id) === String(activeProfileId);
+                const statusBadge = p.paused
+                    ? '<span class="chip" style="color:#ff9f0a; background:rgba(255,159,10,0.14);">PAUSED</span>'
+                    : '<span class="chip active">ACTIVE</span>';
+                return `
+                    <button type="button" class="profile-gate-card" style="${isSelected ? 'border-color: var(--accent);' : ''}" onclick="chooseGateProfile('${escapeHtml(p.id)}')">
+                        <div style="min-width:0; flex:1;">
+                            <div style="font-size:15px; font-weight:700; color:var(--text-main); overflow-wrap:anywhere;">${escapeHtml(p.name || ('Profile ' + p.id))}</div>
+                            <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">${Number(p.sources_count || 0)} Sources &middot; ${Number(p.targets_count || 0)} Targets</div>
+                        </div>
+                        <div style="flex-shrink:0; display:flex; align-items:center; gap:6px;">
+                            ${statusBadge}
+                            <span style="font-size:12px; font-weight:600; color:var(--accent);">Open</span>
+                        </div>
+                    </button>
+                `;
+            }).join('');
+
+            if (adminBar) {
+                const btns = [];
+                if (allowClose) {
+                    btns.push('<button type="button" class="btn-sm-action" onclick="closeProfileGate()">Cancel</button>');
+                }
+                if (inspectedTenantId) {
+                    btns.push('<button type="button" class="btn-sm-action" onclick="closeProfileGate(); switchBackToAdminAccount();">Exit Inspection</button>');
+                } else if (d.is_admin) {
+                    btns.push('<button type="button" class="btn-sm-action" onclick="closeProfileGate(); openAdminModal();">Open Admin Center</button>');
+                }
+                if (btns.length > 0) {
+                    adminBar.style.display = 'flex';
+                    adminBar.style.justifyContent = 'center';
+                    adminBar.style.gap = '8px';
+                    adminBar.style.flexWrap = 'wrap';
+                    adminBar.innerHTML = btns.join('');
+                } else {
+                    adminBar.style.display = 'none';
+                    adminBar.innerHTML = '';
+                }
+            }
+
+            overlay.style.display = 'flex';
+        }
+
+        function closeProfileGate() {
+            const overlay = document.getElementById('profile-gate-overlay');
+            if (overlay) overlay.style.display = 'none';
+        }
+
+        async function chooseGateProfile(pid) {
+            activeProfileId = String(pid || '1');
+            profileGatePicked = true;
+            closeProfileGate();
+            try { tg.HapticFeedback?.impactOccurred('light'); } catch(e){}
+            await fetchStatus();
+        }
 
         function getEffectiveUserId() {
             if (inspectedTenantId) return String(inspectedTenantId);
@@ -1145,6 +1295,8 @@
                     body: JSON.stringify({})
                 });
             } catch(e){}
+            activeProfileId = '1';
+            profileGatePicked = false;
             localStorage.removeItem('webtgf_studio_token');
             localStorage.removeItem('webtgf_user_id');
             showLockScreen();
@@ -1152,6 +1304,8 @@
 
         function inspectTenant(tenantId) {
             inspectedTenantId = tenantId;
+            activeProfileId = '1';
+            profileGatePicked = false;
             closeAdminModal();
             const bar = document.getElementById('admin-inspect-bar');
             const title = document.getElementById('inspect-title');
@@ -1165,6 +1319,8 @@
 
         function switchBackToAdminAccount() {
             inspectedTenantId = null;
+            activeProfileId = '1';
+            profileGatePicked = false;
             const bar = document.getElementById('admin-inspect-bar');
             if (bar) bar.style.display = 'none';
             try { tg.HapticFeedback?.impactOccurred('medium'); } catch(e){}
@@ -1441,7 +1597,7 @@
                                         </div>
                                         <div style="font-size:11px; color:var(--text-muted); margin-top:4px; line-height:1.4;">
                                             <span style="font-family:monospace; background:rgba(125,125,125,0.08); padding:1px 4px; border-radius:4px;">ID: ${p.tenant_id}</span>
-                                            &bull; ${p.sources_count} src &bull; ${p.targets_count} tgt &bull; ${p.swaps_count} swaps
+                                            &bull; ${p.sources_count} src &bull; ${p.targets_count} tgt &bull; ${p.swaps_count} swaps${p.profiles_count > 1 ? ` &bull; ${p.profiles_count} profiles` : ''}
                                         </div>
                                     </div>
                                     <div style="flex-shrink:0; padding:3px 8px; border-radius:12px; font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:0.3px; color:${statusColor}; background:${statusBg}; border:1px solid ${statusBorder};">
@@ -1529,7 +1685,7 @@
                                     </div>
                                     <div style="font-size:11px; color:var(--text-muted); margin-top:4px; line-height:1.4;">
                                         <span style="font-family:monospace; background:rgba(125,125,125,0.08); padding:1px 4px; border-radius:4px;">ID: ${t.tenant_id}</span>
-                                        &bull; ${t.sources_count} src &bull; ${t.targets_count} tgt &bull; ${t.swaps_count} swaps
+                                        &bull; ${t.sources_count} src &bull; ${t.targets_count} tgt &bull; ${t.swaps_count} swaps${t.profiles_count > 1 ? ` &bull; ${t.profiles_count} profiles` : ''}
                                         ${t.is_pro ? (t.pro_expiry ? ` &bull; <span style="color:var(--text-main); font-weight:600;">Exp: ${t.pro_expiry.slice(0, 10)}</span>` : ` &bull; <span style="color:#0a84ff; font-weight:600;">Lifetime VIP</span>`) : ''}
                                     </div>
                                 </div>
@@ -3070,7 +3226,7 @@
             }
 
             try {
-                const res = await fetch(`/api/user_status?user_id=${encodeURIComponent(userId)}`, {
+                const res = await fetch(`/api/user_status?user_id=${encodeURIComponent(userId)}&profile_id=${encodeURIComponent(activeProfileId)}`, {
                     headers: getAuthHeaders()
                 });
                 
@@ -3087,7 +3243,46 @@
                 }
                 
                 currentUserData = data;
+                activeProfileId = String(data.active_profile_id || '1');
                 const toggles = data.feature_toggles || {};
+                const profSum = data.profiles_summary || {
+                    is_vip: !!data.is_vip,
+                    has_profile_2: false,
+                    has_multi_profiles: false,
+                    profile_2_tier_paused: false,
+                    profiles: []
+                };
+
+                // Update header active profile switcher pill & Profiles list row (No Emojis)
+                const pillEl = document.getElementById('active-profile-pill');
+                const pillTextEl = document.getElementById('active-profile-pill-text');
+                if (pillEl && pillTextEl) {
+                    if (profSum.has_multi_profiles) {
+                        pillEl.style.display = 'inline-flex';
+                        pillTextEl.innerText = `Profile: ${data.active_profile_name || ('Profile ' + activeProfileId)}`;
+                    } else {
+                        pillEl.style.display = 'none';
+                    }
+                }
+                const profSubEl = document.getElementById('sub-profiles');
+                const profBadgeEl = document.getElementById('badge-profiles');
+                if (profSubEl && profBadgeEl) {
+                    if (!profSum.is_vip) {
+                        profSubEl.innerText = profSum.profile_2_tier_paused
+                            ? 'Profile 2 paused (VIP Lifetime required)'
+                            : 'VIP (Lifetime PRO) required to create Profile 2';
+                        profBadgeEl.innerText = profSum.profile_2_tier_paused ? 'PAUSED' : 'VIP';
+                        profBadgeEl.className = profSum.profile_2_tier_paused ? 'chip locked' : 'chip pro';
+                    } else if (profSum.has_multi_profiles) {
+                        profSubEl.innerText = `Active: ${data.active_profile_name || 'Profile 1'} (2 / 2 Profiles)`;
+                        profBadgeEl.innerText = data.active_profile_name || `P${activeProfileId}`;
+                        profBadgeEl.className = 'chip active';
+                    } else {
+                        profSubEl.innerText = `Active: ${data.active_profile_name || 'Profile 1'} (Tap to create 2nd profile)`;
+                        profBadgeEl.innerText = '1 ACTIVE';
+                        profBadgeEl.className = 'chip';
+                    }
+                }
 
                 // Show Round Floating Admin FAB if Admin
                 const fab = document.getElementById('admin-fab');
@@ -3342,8 +3537,17 @@
                 document.getElementById('toggle-mirror-delete').checked = !!data.mirror_delete;
                 updatePaymentSummaryUI(data);
 
-                // Update What's New row and auto-open modal on unseen active release
+                // Update What's New row
                 updateWhatsNewEntryUI(data.whats_new);
+
+                // Strict Gate: if user has multiple profiles, block entry until they pick one
+                if (profSum.has_multi_profiles && !profileGatePicked) {
+                    openProfileGate(false, data);
+                    return true;
+                } else {
+                    closeProfileGate();
+                }
+
                 const deepFeature = new URLSearchParams(window.location.search).get('feature');
                 if (deepFeature) {
                     setTimeout(() => navigateToFeature(deepFeature), 150);
@@ -3382,7 +3586,12 @@
             customBody.style.display = 'none';
             addRow.style.display = 'none';
 
-            if (type === 'sources') {
+            if (type === 'profiles') {
+                titleEl.innerText = 'Profiles';
+                subEl.innerText = 'Run up to 2 separate forwarding setups on one account.';
+                customBody.style.display = 'block';
+                renderProfilesCustomModal();
+            } else if (type === 'sources') {
                 titleEl.innerText = 'Source Channels';
                 subEl.innerText = 'Posts in these channels will be forwarded to your targets.';
                 listBody.style.display = 'block';
@@ -3535,7 +3744,7 @@
                     const res = await fetch('/api/manage_channel', {
                         method: 'POST',
                         headers: getAuthHeaders(),
-                        body: JSON.stringify({ user_id: userId, type: currentModalType, action: 'add', channel_id: val })
+                        body: JSON.stringify({ user_id: userId, profile_id: activeProfileId, type: currentModalType, action: 'add', channel_id: val })
                     });
                     const d = await res.json();
                     if (d.success) {
@@ -3555,7 +3764,7 @@
                     const res = await fetch('/api/manage_swap', {
                         method: 'POST',
                         headers: getAuthHeaders(),
-                        body: JSON.stringify({ user_id: userId, action: 'add', old_word: val, new_word: repVal })
+                        body: JSON.stringify({ user_id: userId, profile_id: activeProfileId, action: 'add', old_word: val, new_word: repVal })
                     });
                     const d = await res.json();
                     if (d.success) {
@@ -3579,7 +3788,7 @@
                 const res = await fetch('/api/manage_channel', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ user_id: userId, type: type, action: 'remove', channel_id: ch })
+                    body: JSON.stringify({ user_id: userId, profile_id: activeProfileId, type: type, action: 'remove', channel_id: ch })
                 });
                 const d = await res.json();
                 if (d.success) {
@@ -3597,7 +3806,7 @@
                 const res = await fetch('/api/manage_swap', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ user_id: userId, action: 'remove', old_word: oldWord })
+                    body: JSON.stringify({ user_id: userId, profile_id: activeProfileId, action: 'remove', old_word: oldWord })
                 });
                 const d = await res.json();
                 if (d.success) {
@@ -3622,7 +3831,7 @@
                 const res = await fetch('/api/toggle_setting', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ user_id: userId, key: key, val: val })
+                    body: JSON.stringify({ user_id: userId, profile_id: activeProfileId, key: key, val: val })
                 });
                 const d = await res.json();
                 if (!d.success) {
@@ -3748,7 +3957,7 @@
                 const res = await fetch('/api/manage_link_rule', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ user_id: userId, action: 'add', match: matchVal, replace: replaceVal })
+                    body: JSON.stringify({ user_id: userId, profile_id: activeProfileId, action: 'add', match: matchVal, replace: replaceVal })
                 });
                 const d = await res.json();
                 if (d.success) {
@@ -3767,7 +3976,7 @@
                 const res = await fetch('/api/manage_link_rule', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ user_id: userId, action: 'remove', index: idx })
+                    body: JSON.stringify({ user_id: userId, profile_id: activeProfileId, action: 'remove', index: idx })
                 });
                 const d = await res.json();
                 if (d.success) {
@@ -3790,7 +3999,7 @@
                 const res = await fetch('/api/save_branding', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ user_id: userId, global_link: link, exclude_keywords: ex, global_username: usr })
+                    body: JSON.stringify({ user_id: userId, profile_id: activeProfileId, global_link: link, exclude_keywords: ex, global_username: usr })
                 });
                 const d = await res.json();
                 if (d.success) {
@@ -3840,7 +4049,7 @@
                 const res = await fetch('/api/manage_cta', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ user_id: userId, action: 'add', text: t, url: u })
+                    body: JSON.stringify({ user_id: userId, profile_id: activeProfileId, action: 'add', text: t, url: u })
                 });
                 const d = await res.json();
                 if (d.success) {
@@ -3860,7 +4069,7 @@
                 const res = await fetch('/api/manage_cta', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ user_id: userId, action: 'remove', index: idx })
+                    body: JSON.stringify({ user_id: userId, profile_id: activeProfileId, action: 'remove', index: idx })
                 });
                 const d = await res.json();
                 if (d.success) {
@@ -3895,7 +4104,7 @@
                 const res = await fetch('/api/save_media_url', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ user_id: userId, type: mType, url: url })
+                    body: JSON.stringify({ user_id: userId, profile_id: activeProfileId, type: mType, url: url })
                 });
                 const d = await res.json();
                 if (d.success) {
@@ -4017,6 +4226,7 @@
             if (btn) { btn.disabled = true; btn.innerText = `Uploading ${files.length} image(s)...`; }
             const formData = new FormData();
             formData.append('user_id', getEffectiveUserId());
+            formData.append('profile_id', activeProfileId);
             for (const f of files) {
                 formData.append('images', f);
             }
@@ -4051,7 +4261,7 @@
                 const res = await fetch('/api/manage_signal_images', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ user_id: getEffectiveUserId(), action: 'add_urls', urls: urlsText })
+                    body: JSON.stringify({ user_id: getEffectiveUserId(), profile_id: activeProfileId, action: 'add_urls', urls: urlsText })
                 });
                 const d = await res.json();
                 if (d.success) {
@@ -4076,6 +4286,7 @@
                     headers: getAuthHeaders(),
                     body: JSON.stringify({
                         user_id: getEffectiveUserId(),
+                        profile_id: activeProfileId,
                         action: 'save_settings',
                         enabled,
                         mode,
@@ -4100,7 +4311,7 @@
                 const res = await fetch('/api/manage_signal_images', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ user_id: getEffectiveUserId(), action: 'delete', image_id: imgId })
+                    body: JSON.stringify({ user_id: getEffectiveUserId(), profile_id: activeProfileId, action: 'delete', image_id: imgId })
                 });
                 const d = await res.json();
                 if (d.success) {
@@ -4120,7 +4331,7 @@
                 const res = await fetch('/api/manage_signal_images', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ user_id: getEffectiveUserId(), action: 'clear' })
+                    body: JSON.stringify({ user_id: getEffectiveUserId(), profile_id: activeProfileId, action: 'clear' })
                 });
                 const d = await res.json();
                 if (d.success) {
@@ -4168,7 +4379,7 @@
                 const res = await fetch('/api/save_watermark', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ user_id: userId, mode: m, target: t, replace: r })
+                    body: JSON.stringify({ user_id: userId, profile_id: activeProfileId, mode: m, target: t, replace: r })
                 });
                 const d = await res.json();
                 if (d.success) {
@@ -4206,7 +4417,7 @@
                 const res = await fetch('/api/set_drip', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ user_id: userId, interval: val })
+                    body: JSON.stringify({ user_id: userId, profile_id: activeProfileId, interval: val })
                 });
                 const d = await res.json();
                 if (d.success) {
@@ -4257,7 +4468,7 @@
                 const res = await fetch('/api/save_sleep_mode', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ user_id: userId, enabled: en, start_time: st, end_time: et, timezone_offset: -(new Date().getTimezoneOffset()/60) })
+                    body: JSON.stringify({ user_id: userId, profile_id: activeProfileId, enabled: en, start_time: st, end_time: et, timezone_offset: -(new Date().getTimezoneOffset()/60) })
                 });
                 const d = await res.json();
                 if (d.success) {
@@ -4293,7 +4504,7 @@
                 const res = await fetch('/api/save_auto_delete', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ user_id: userId, limit: lim })
+                    body: JSON.stringify({ user_id: userId, profile_id: activeProfileId, limit: lim })
                 });
                 const d = await res.json();
                 if (d.success) {
@@ -4386,6 +4597,7 @@
                     headers: getAuthHeaders(),
                     body: JSON.stringify({
                         user_id: getEffectiveUserId(),
+                        profile_id: activeProfileId,
                         mode: mode,
                         replacement_text: repText
                     })
@@ -4463,7 +4675,7 @@
 
         function navigateToFeature(featureKey) {
             const key = String(featureKey || 'links').trim().toLowerCase();
-            if (['sources', 'targets', 'replacements', 'links', 'signals', 'cta', 'image', 'video', 'watermark', 'drip', 'sleep', 'deletion', 'payment', 'instructions'].includes(key)) {
+            if (['profiles', 'sources', 'targets', 'replacements', 'links', 'signals', 'cta', 'image', 'video', 'watermark', 'drip', 'sleep', 'deletion', 'payment', 'instructions'].includes(key)) {
                 openModal(key);
                 return;
             }
@@ -4483,6 +4695,204 @@
             const targetKey = activeWhatsNewObj?.feature_key || 'links';
             dismissWhatsNew(true);
             setTimeout(() => navigateToFeature(targetKey), 120);
+        }
+
+        function renderProfilesCustomModal() {
+            const custom = document.getElementById('modal-custom-body');
+            const summary = currentUserData.profiles_summary || {
+                is_vip: !!currentUserData.is_vip,
+                has_profile_2: false,
+                profile_2_tier_paused: false,
+                profiles: []
+            };
+
+            if (!summary.is_vip) {
+                const pausedNote = summary.profile_2_tier_paused
+                    ? '<div style="margin-top:10px; padding:10px; border-radius:8px; background:rgba(255,159,10,0.1); border:1px solid rgba(255,159,10,0.28); font-size:12px; color:#ff9f0a; line-height:1.45;">Your Profile 2 configuration is safely paused and will resume automatically when Lifetime VIP is active again.</div>'
+                    : '';
+                custom.innerHTML = `
+                    <div class="form-card" style="text-align:center; padding:22px 16px;">
+                        <div style="font-size:17px; font-weight:700; color:var(--text-main); margin-bottom:8px;">VIP Feature Only</div>
+                        <div class="form-hint" style="margin-bottom:14px; line-height:1.5;">
+                            Multi-Profile is exclusively for VIP (Lifetime PRO) members. Run two completely separate forwarding setups (for example Casino and Affiliate) on one account without mixing sources, targets, links, promo codes, or schedules.
+                        </div>
+                        ${pausedNote}
+                        <a href="https://t.me/apklord55" target="_blank" class="btn-submit" style="display:inline-flex; align-items:center; justify-content:center; text-decoration:none; width:100%;">
+                            Message Admin for VIP (@apklord55)
+                        </a>
+                    </div>
+                `;
+                return;
+            }
+
+            const profiles = Array.isArray(summary.profiles) && summary.profiles.length > 0
+                ? summary.profiles
+                : [{ id: '1', name: currentUserData.active_profile_name || 'Profile 1', sources_count: (currentUserData.sources || []).length, targets_count: (currentUserData.targets || []).length, paused: false }];
+
+            const cardsHtml = profiles.map(p => {
+                const isActive = String(p.id) === String(activeProfileId);
+                const isP2 = String(p.id) === '2';
+                const statusChip = p.paused
+                    ? '<span class="chip" style="color:#ff9f0a; background:rgba(255,159,10,0.14);">Paused</span>'
+                    : '<span class="chip active">Active</span>';
+                const renameBox = (renamingProfileId && String(renamingProfileId) === String(p.id))
+                    ? `
+                        <div style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border-color);">
+                            <div class="form-hint" style="margin-bottom:6px;">Enter a plain-text name (max 24 chars, no emojis):</div>
+                            <input type="text" id="inp-rename-profile" class="form-input" maxlength="24" value="${escapeHtml(p.name || '')}" placeholder="Plain text name" style="margin-bottom:8px;" oninput="this.value=stripEmojisClient(this.value)">
+                            <div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px;">
+                                <button type="button" class="btn-sm-action" style="padding:8px; background:var(--accent); color:#fff;" onclick="submitRenameProfile('${escapeHtml(p.id)}')">Save</button>
+                                <button type="button" class="btn-sm-action" style="padding:8px;" onclick="cancelRenameProfile()">Cancel</button>
+                            </div>
+                        </div>
+                    `
+                    : '';
+
+                return `
+                    <div class="form-card" style="border: 1px solid ${isActive ? 'var(--accent)' : 'var(--border-color)'};">
+                        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                            <div style="min-width:0; flex:1;">
+                                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                    <span style="font-size:15px; font-weight:700; color:var(--text-main); overflow-wrap:anywhere;">${escapeHtml(p.name || ('Profile ' + p.id))}</span>
+                                    ${isActive ? '<span class="chip active">Current</span>' : ''}
+                                </div>
+                                <div style="font-size:12px; color:var(--text-muted); margin-top:3px;">
+                                    ${Number(p.sources_count || 0)} Sources &middot; ${Number(p.targets_count || 0)} Targets
+                                </div>
+                            </div>
+                            <div style="flex-shrink:0;">${statusChip}</div>
+                        </div>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; padding-top:10px; border-top:1px solid var(--border-color);">
+                            ${!isActive ? `<button type="button" class="btn-sm-action" style="flex:1; padding:7px 8px; background:var(--accent); color:#fff;" onclick="openProfileInDashboard('${escapeHtml(p.id)}')">Open Profile</button>` : ''}
+                            <button type="button" class="btn-sm-action" style="flex:1; padding:7px 8px;" onclick="startRenameProfile('${escapeHtml(p.id)}')">Rename</button>
+                            ${isP2 ? `<button type="button" class="btn-sm-action" style="flex:1; padding:7px 8px;" onclick="togglePauseProfile2(${!p.manual_paused})">${p.manual_paused ? 'Resume' : 'Pause'}</button>` : ''}
+                            ${isP2 ? `<button type="button" class="btn-sm-action" style="padding:7px 10px; color:#ff453a;" onclick="deleteProfile2()">Delete</button>` : ''}
+                        </div>
+                        ${renameBox}
+                    </div>
+                `;
+            }).join('');
+
+            const createSection = !summary.has_profile_2 ? `
+                <div class="form-card">
+                    <div class="form-label">Create Profile 2 (Max 2 Profiles)</div>
+                    <div class="form-hint" style="line-height:1.45;">
+                        Keep a second business separate on the same Telegram account. Profile 2 has its own sources, targets, links, promo swaps, payment rules, sleep hours, and drip queue. A source channel cannot belong to both profiles. Names are plain text only (no emojis).
+                    </div>
+                    <input type="text" id="inp-new-profile-name" class="form-input" maxlength="24" placeholder="Profile name (e.g. Affiliate)" style="margin-bottom:8px;" oninput="this.value=stripEmojisClient(this.value)">
+                    <button type="button" class="btn-submit" style="margin-top:0;" onclick="createProfile2()">Create Profile 2</button>
+                </div>
+            ` : `
+                <div class="form-card" style="border:1px solid rgba(10,132,255,0.25);">
+                    <div class="form-label" style="color:var(--accent);">Maximum Profiles Active (2 / 2)</div>
+                    <div class="form-hint" style="margin-bottom:0; line-height:1.45;">
+                        Source channels are kept strictly separated between your two profiles so posts never mix.
+                    </div>
+                </div>
+            `;
+
+            custom.innerHTML = cardsHtml + createSection;
+        }
+
+        async function openProfileInDashboard(pid) {
+            activeProfileId = String(pid || '1');
+            profileGatePicked = true;
+            renamingProfileId = null;
+            closeModal();
+            await fetchStatus();
+        }
+
+        function startRenameProfile(pid) {
+            renamingProfileId = String(pid || '1');
+            renderProfilesCustomModal();
+            setTimeout(() => document.getElementById('inp-rename-profile')?.focus(), 50);
+        }
+
+        function cancelRenameProfile() {
+            renamingProfileId = null;
+            renderProfilesCustomModal();
+        }
+
+        async function submitRenameProfile(pid) {
+            const rawInput = document.getElementById('inp-rename-profile')?.value || '';
+            const cleanName = stripEmojisClient(rawInput);
+            if (!cleanName) {
+                tg.showAlert("Enter a plain-text profile name (no emojis).");
+                return;
+            }
+            try {
+                const res = await fetch('/api/manage_profile', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ user_id: getEffectiveUserId(), action: 'rename', profile_id: pid, name: cleanName })
+                });
+                const d = await res.json();
+                if (d.success) {
+                    renamingProfileId = null;
+                    await fetchStatus();
+                    renderProfilesCustomModal();
+                } else {
+                    tg.showAlert(d.error || "Could not rename profile.");
+                }
+            } catch (e) { tg.showAlert("Network error"); }
+        }
+
+        async function createProfile2() {
+            const rawInput = document.getElementById('inp-new-profile-name')?.value || 'Profile 2';
+            const cleanName = stripEmojisClient(rawInput) || 'Profile 2';
+            try {
+                const res = await fetch('/api/manage_profile', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ user_id: getEffectiveUserId(), action: 'create', name: cleanName })
+                });
+                const d = await res.json();
+                if (d.success) {
+                    activeProfileId = '2';
+                    profileGatePicked = true;
+                    await fetchStatus();
+                    renderProfilesCustomModal();
+                } else {
+                    tg.showAlert(d.error || "Could not create Profile 2.");
+                }
+            } catch (e) { tg.showAlert("Network error"); }
+        }
+
+        async function togglePauseProfile2(pause) {
+            try {
+                const res = await fetch('/api/manage_profile', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ user_id: getEffectiveUserId(), action: pause ? 'pause' : 'resume', profile_id: '2' })
+                });
+                const d = await res.json();
+                if (d.success) {
+                    await fetchStatus();
+                    renderProfilesCustomModal();
+                } else {
+                    tg.showAlert(d.error || "Failed to update profile status.");
+                }
+            } catch (e) { tg.showAlert("Network error"); }
+        }
+
+        async function deleteProfile2() {
+            if (!confirm("Delete Profile 2 and all of its separate sources, targets, and rules? Profile 1 will not be affected.")) return;
+            try {
+                const res = await fetch('/api/manage_profile', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ user_id: getEffectiveUserId(), action: 'delete', profile_id: '2' })
+                });
+                const d = await res.json();
+                if (d.success) {
+                    activeProfileId = '1';
+                    renamingProfileId = null;
+                    await fetchStatus();
+                    renderProfilesCustomModal();
+                } else {
+                    tg.showAlert(d.error || "Could not delete Profile 2.");
+                }
+            } catch (e) { tg.showAlert("Network error"); }
         }
 
         function renderInstructionsCustomModal() {
@@ -4523,8 +4933,12 @@
                     </div>
                 </div>
                 <div class="form-card">
-                    <div class="form-label">Step 4: Quick Shortcuts in Telegram Bot</div>
-                    <div class="form-hint" style="margin-bottom:0; line-height:1.5;">Send any of these commands directly inside the Telegram bot to jump straight to that setting: <code>/links</code>, <code>/signals</code>, <code>/words</code>, <code>/sources</code>, <code>/targets</code>, <code>/cta</code>, <code>/image</code>, <code>/video</code>, <code>/drip</code>, <code>/sleep</code>, <code>/deletion</code>, <code>/settings</code>, or <code>/guide</code>.</div>
+                    <div class="form-label">Step 4: Profiles [VIP] &amp; Quick Bot Shortcuts</div>
+                    <div class="form-hint" style="margin-bottom:8px; line-height:1.5;">
+                        &bull; <b>Profiles (VIP Lifetime PRO):</b> Run 2 separate setups (for example Casino &amp; Affiliate) on one account without mixing posts. Open <b>Profiles</b> to create or rename yours.<br>
+                        &bull; <b>Quick Shortcuts in Telegram Bot:</b> Send <code>/links</code>, <code>/signals</code>, <code>/words</code>, <code>/sources</code>, <code>/targets</code>, <code>/profiles</code>, <code>/cta</code>, <code>/image</code>, <code>/video</code>, <code>/drip</code>, <code>/sleep</code>, <code>/deletion</code>, <code>/settings</code>, or <code>/guide</code>.
+                    </div>
+                    <button type="button" class="btn-sm-action" onclick="openModal('profiles')">Open Profiles</button>
                 </div>
             `;
         }

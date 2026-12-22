@@ -1282,7 +1282,7 @@ def format_signal_images_for_api(user_id, images):
     return formatted
 
 
-def _process_signal_file_uploads(user_id, files_list, remaining_slots=30):
+def _process_signal_file_uploads(user_id, files_list, remaining_slots=30, id_prefix="sig_"):
     from database_manager import save_signal_image_bytes
     saved = []
     errors = []
@@ -1301,7 +1301,7 @@ def _process_signal_file_uploads(user_id, files_list, remaining_slots=30):
         if len(raw) > max_file_bytes:
             errors.append(f"{fname} is larger than 10MB.")
             continue
-        img_id = f"sig_{uuid.uuid4().hex[:12]}"
+        img_id = f"{id_prefix}{uuid.uuid4().hex[:12]}"
         try:
             rec = save_signal_image_bytes(user_id, img_id, raw, orig_name=secure_filename(fname) or fname)
             saved.append(rec)
@@ -1310,7 +1310,7 @@ def _process_signal_file_uploads(user_id, files_list, remaining_slots=30):
     return saved, errors
 
 
-def _build_signal_url_records(raw_urls, remaining_slots=30):
+def _build_signal_url_records(raw_urls, remaining_slots=30, id_prefix="sig_"):
     import re
     recs = []
     if not raw_urls:
@@ -1322,7 +1322,7 @@ def _build_signal_url_records(raw_urls, remaining_slots=30):
             continue
         if len(recs) >= remaining_slots:
             break
-        img_id = f"sig_{uuid.uuid4().hex[:12]}"
+        img_id = f"{id_prefix}{uuid.uuid4().hex[:12]}"
         name = clean.split('?')[0].rstrip('/').split('/')[-1] or f"{img_id}.jpg"
         recs.append({
             "id": img_id,
@@ -1495,7 +1495,7 @@ def api_admin_overview():
     if auth_user != admin_id:
         return jsonify({"error": "Admin privileges required"}), 403
 
-    from database_manager import get_tenants, get_stats, get_all_users, get_user_data, get_feature_toggles, get_whats_new, FEATURE_CATALOG
+    from database_manager import get_tenants, get_stats, get_all_users, get_user_data, get_feature_toggles, get_whats_new, FEATURE_CATALOG, build_profiles_summary
     tenants = get_tenants()
     stats = get_stats()
     toggles = get_feature_toggles()
@@ -1508,10 +1508,14 @@ def api_admin_overview():
         is_p = ud.get('is_pro', False) or (str(t) == admin_id)
         if is_p:
             pro_count += 1
+        prof_sum = build_profiles_summary(t, ud)
         tenant_details.append({
             "tenant_id": str(t),
             "display_name": get_tenant_display_name(t, ud, admin_id),
             "is_pro": is_p,
+            "is_vip": prof_sum["is_vip"],
+            "profiles_count": len(prof_sum["profiles"]),
+            "profile_2_tier_paused": prof_sum["profile_2_tier_paused"],
             "pro_since": ud.get('pro_since'),
             "pro_expiry": ud.get('pro_expiry'),
             "sources_count": len(ud.get('sources', [])),
@@ -1713,10 +1717,15 @@ def api_admin_pro_tenants():
             except:
                 since_display = str(pro_since)[:10]
 
+        from database_manager import build_profiles_summary
+        prof_sum = build_profiles_summary(t, ud)
         pro_list.append({
             "tenant_id": str(t),
             "display_name": get_tenant_display_name(t, ud, admin_id),
             "is_pro": is_p,
+            "is_vip": prof_sum["is_vip"],
+            "profiles_count": len(prof_sum["profiles"]),
+            "profile_2_tier_paused": prof_sum["profile_2_tier_paused"],
             "is_admin": (str(t) == admin_id),
             "pro_since": pro_since,
             "since_display": since_display,
@@ -2695,6 +2704,121 @@ def check_feature_access(user_id, feature_key=None, requires_pro=True):
 
 # --- SYNCHRONIZED NATIVE BOT BACKEND API ROUTES ---
 
+def _resolve_request_profile_id(user_id, root_data, raw_profile_id, allow_non_vip_fallback=False):
+    from database_manager import normalize_profile_id, is_vip_user, has_profile_2
+    pid = normalize_profile_id(raw_profile_id)
+    if pid == "1":
+        return "1", None
+    if not is_vip_user(user_id, root_data):
+        if allow_non_vip_fallback:
+            return "1", None
+        return None, (jsonify({
+            "error": "Profiles is a VIP (Lifetime PRO) feature. Message @apklord55 to upgrade to VIP.",
+            "vip_required": True,
+        }), 403)
+    if not has_profile_2(root_data):
+        if allow_non_vip_fallback:
+            return "1", None
+        return None, (jsonify({"error": "Profile 2 has not been created yet."}), 404)
+    return "2", None
+
+
+@app.route('/api/profiles', methods=['GET'])
+def api_profiles():
+    requested_user = request.args.get('user_id')
+    user_id, err = check_permission(requested_user, allow_paused=True)
+    if err:
+        return err
+    from database_manager import get_user_data, build_profiles_summary
+    root_data = get_user_data(user_id)
+    summary = build_profiles_summary(user_id, root_data)
+    return jsonify({"success": True, **summary})
+
+
+@app.route('/api/manage_profile', methods=['POST'])
+def api_manage_profile():
+    data = request.get_json(silent=True) or {}
+    requested_user = data.get('user_id')
+    user_id, err = check_permission(requested_user)
+    if err:
+        return err
+
+    action = str(data.get('action') or '').strip().lower()
+    from database_manager import (
+        get_user_data,
+        build_profiles_summary,
+        create_profile_2,
+        rename_profile,
+        set_profile_paused,
+        delete_profile_2,
+        is_vip_user,
+    )
+    root_data = get_user_data(user_id, force_refresh=True)
+
+    if action == 'create':
+        if not is_vip_user(user_id, root_data):
+            return jsonify({
+                "error": "Multi-Profile is a VIP (Lifetime PRO) feature. Message @apklord55 to upgrade to VIP.",
+                "vip_required": True,
+            }), 403
+        raw_name = data.get('name', 'Profile 2')
+        updated_root, c_err = create_profile_2(user_id, raw_name=raw_name)
+        if c_err:
+            return jsonify({"error": c_err}), 400
+        return jsonify({
+            "success": True,
+            "created_profile_id": "2",
+            **build_profiles_summary(user_id, updated_root),
+        })
+
+    if action == 'rename':
+        if not is_vip_user(user_id, root_data):
+            return jsonify({
+                "error": "Multi-Profile is a VIP (Lifetime PRO) feature. Message @apklord55 to upgrade to VIP.",
+                "vip_required": True,
+            }), 403
+        pid = data.get('profile_id', '1')
+        raw_name = data.get('name', '')
+        updated_root, clean_name, r_status = rename_profile(user_id, pid, raw_name)
+        if updated_root is None:
+            return jsonify({"error": r_status or "Invalid profile name."}), 400
+        return jsonify({
+            "success": True,
+            "renamed_name": clean_name,
+            "emoji_removed": (r_status == "stripped"),
+            **build_profiles_summary(user_id, updated_root),
+        })
+
+    if action in ('pause', 'resume'):
+        if not is_vip_user(user_id, root_data):
+            return jsonify({
+                "error": "Multi-Profile is a VIP (Lifetime PRO) feature. Message @apklord55 to upgrade to VIP.",
+                "vip_required": True,
+            }), 403
+        pid = data.get('profile_id', '2')
+        updated_root, p_err = set_profile_paused(user_id, pid, paused=(action == 'pause'))
+        if p_err:
+            return jsonify({"error": p_err}), 400
+        return jsonify({
+            "success": True,
+            **build_profiles_summary(user_id, updated_root),
+        })
+
+    if action == 'delete':
+        pid = str(data.get('profile_id', '2')).strip()
+        if pid != '2':
+            return jsonify({"error": "Profile 1 cannot be deleted."}), 400
+        updated_root, d_err = delete_profile_2(user_id)
+        if d_err:
+            return jsonify({"error": d_err}), 400
+        return jsonify({
+            "success": True,
+            **build_profiles_summary(user_id, updated_root),
+        })
+
+    return jsonify({"error": "Invalid profile action."}), 400
+
+
 @app.route('/api/user_status', methods=['GET'])
 def api_user_status():
     requested_user = request.args.get('user_id')
@@ -2709,36 +2833,46 @@ def api_user_status():
         
     ADMIN_ID = os.getenv("ADMIN_ID", "")
     is_admin = (str(user_id) == str(ADMIN_ID))
-    from database_manager import get_user_data, get_feature_toggles, get_whats_new, FEATURE_CATALOG
+    from database_manager import (
+        get_user_data, get_feature_toggles, get_whats_new, FEATURE_CATALOG,
+        get_profile_view, get_profile_name, build_profiles_summary,
+    )
     import channel_engine
-    user_data = get_user_data(user_id)
+    root_data = get_user_data(user_id)
+    active_pid, _ = _resolve_request_profile_id(user_id, root_data, request.args.get('profile_id'), allow_non_vip_fallback=True)
+    user_data = get_profile_view(root_data, active_pid)
+    profiles_summary = build_profiles_summary(user_id, root_data)
     toggles = get_feature_toggles() or {}
     whats_new = get_whats_new() or {}
     
-    has_session = bool(user_data.get('session_string'))
-    is_pro = user_data.get('is_pro', False)
+    has_session = bool(root_data.get('session_string'))
+    is_pro = root_data.get('is_pro', False)
     if is_admin:
         is_pro = True
         
-    is_paused = bool(user_data.get('pro_paused') or (user_data.get('pro_expired_at') and not is_pro))
+    is_paused = bool(root_data.get('pro_paused') or (root_data.get('pro_expired_at') and not is_pro))
     if is_admin:
         is_paused = False
 
-    submitted = user_data.get("feedback_submitted_count", 0)
+    submitted = root_data.get("feedback_submitted_count", 0)
     should_popup = (submitted < 3)
         
     return jsonify({
         "is_admin": is_admin,
         "should_popup_feedback": should_popup,
         "is_pro": is_pro,
-        "pro_expiry": user_data.get('pro_expiry'),
-        "pro_expired_at": user_data.get('pro_expired_at'),
+        "is_vip": profiles_summary["is_vip"],
+        "pro_expiry": root_data.get('pro_expiry'),
+        "pro_expired_at": root_data.get('pro_expired_at'),
         "pro_paused": is_paused,
         "has_session": has_session,
-        "official_channel_joined": bool(user_data.get('official_channel_joined', False)),
+        "official_channel_joined": bool(root_data.get('official_channel_joined', False)),
         "official_channel_handle": channel_engine.DEFAULT_CHANNEL,
         "official_channel_url": channel_engine.OFFICIAL_CHANNEL_URL,
         "feature_toggles": toggles,
+        "active_profile_id": active_pid,
+        "active_profile_name": get_profile_name(root_data, active_pid),
+        "profiles_summary": profiles_summary,
         "sources_count": len(user_data.get('sources', [])),
         "targets_count": len(user_data.get('targets', [])),
         "sources": user_data.get('sources', []),
@@ -2809,20 +2943,29 @@ def api_manage_channel():
         parsed_id, err = validate_channel_input(channel_id)
         if err: return jsonify({"error": err}), 400
         channel_id = parsed_id
-    from database_manager import get_user_data, save_user_data
-    user_data = get_user_data(user_id)
+    from database_manager import get_user_data, get_profile_view, update_profile_fields, find_source_conflict_profile
+    root_data = get_user_data(user_id)
+    pid, p_err = _resolve_request_profile_id(user_id, root_data, data.get('profile_id'))
+    if p_err:
+        return p_err
+    user_data = get_profile_view(root_data, pid)
     if channel_type not in ['sources', 'targets']:
         return jsonify({"error": "Invalid type"}), 400
-    current_list = user_data.get(channel_type, [])
+    current_list = list(user_data.get(channel_type, []) or [])
     if action == 'add':
+        if channel_type == 'sources':
+            conflict_pid, conflict_name = find_source_conflict_profile(root_data, channel_id, target_profile_id=pid)
+            if conflict_pid:
+                return jsonify({
+                    "error": f"This source channel is already assigned to profile \"{conflict_name}\". A source channel can only belong to one profile."
+                }), 409
         if channel_id not in current_list:
             current_list.append(channel_id)
     elif action == 'remove':
         if channel_id in current_list:
             current_list.remove(channel_id)
-    user_data[channel_type] = current_list
-    save_user_data(user_id, user_data)
-    return jsonify({"success": True, "list": current_list})
+    update_profile_fields(user_id, pid, {channel_type: current_list})
+    return jsonify({"success": True, "list": current_list, "profile_id": pid})
 
 @app.route('/api/manage_swap', methods=['POST'])
 def api_manage_swap():
@@ -2841,9 +2984,13 @@ def api_manage_swap():
     new_word = data.get('new_word')
     if not all([action, old_word]):
         return jsonify({"error": "Missing params"}), 400
-    from database_manager import get_user_data, save_user_data
-    user_data = get_user_data(user_id)
-    text_swaps = user_data.get('text_swaps', {})
+    from database_manager import get_user_data, get_profile_view, update_profile_fields
+    root_data = get_user_data(user_id)
+    pid, p_err = _resolve_request_profile_id(user_id, root_data, data.get('profile_id'))
+    if p_err:
+        return p_err
+    user_data = get_profile_view(root_data, pid)
+    text_swaps = dict(user_data.get('text_swaps', {}) or {})
     if action == 'add':
         if not new_word:
             return jsonify({"error": "Missing replacement word"}), 400
@@ -2851,9 +2998,8 @@ def api_manage_swap():
     elif action == 'remove':
         if old_word in text_swaps:
             del text_swaps[old_word]
-    user_data['text_swaps'] = text_swaps
-    save_user_data(user_id, user_data)
-    return jsonify({"success": True, "swaps": text_swaps})
+    update_profile_fields(user_id, pid, {'text_swaps': text_swaps})
+    return jsonify({"success": True, "swaps": text_swaps, "profile_id": pid})
 
 @app.route('/api/toggle_setting', methods=['POST'])
 def api_toggle_setting():
@@ -2885,10 +3031,16 @@ def api_toggle_setting():
         if lock_err:
             return lock_err
 
-    from database_manager import get_user_data, save_user_data
-    user_data = get_user_data(user_id)
-    user_data[key] = bool(val)
-    save_user_data(user_id, user_data)
+    from database_manager import get_user_data, save_user_data, update_profile_fields, PROFILE_SCOPED_DEFAULTS
+    root_data = get_user_data(user_id)
+    if key in PROFILE_SCOPED_DEFAULTS:
+        pid, p_err = _resolve_request_profile_id(user_id, root_data, data.get('profile_id'))
+        if p_err:
+            return p_err
+        update_profile_fields(user_id, pid, {key: bool(val)})
+        return jsonify({"success": True, "val": bool(val), "profile_id": pid})
+    root_data[key] = bool(val)
+    save_user_data(user_id, root_data)
     return jsonify({"success": True, "val": bool(val)})
 
 
@@ -2911,22 +3063,28 @@ def api_save_payment_settings():
     if mode == 'replace' and not replacement_text:
         return jsonify({"error": "Enter your replacement account or wallet details first."}), 400
 
-    from database_manager import get_user_data, save_user_data
-    user_data = get_user_data(user_id)
+    from database_manager import get_user_data, get_profile_view, update_profile_fields
+    root_data = get_user_data(user_id)
+    pid, p_err = _resolve_request_profile_id(user_id, root_data, data.get('profile_id'))
+    if p_err:
+        return p_err
+    patch = {}
     if 'replacement_text' in data:
-        user_data['payment_replacement_text'] = replacement_text
+        patch['payment_replacement_text'] = replacement_text
     if mode == 'off':
-        user_data['strip_payment_details'] = False
+        patch['strip_payment_details'] = False
     elif mode == 'replace':
-        user_data['strip_payment_details'] = True
-        user_data['payment_details_mode'] = 'replace'
+        patch['strip_payment_details'] = True
+        patch['payment_details_mode'] = 'replace'
     else:
-        user_data['strip_payment_details'] = True
-        user_data['payment_details_mode'] = 'strip'
+        patch['strip_payment_details'] = True
+        patch['payment_details_mode'] = 'strip'
 
-    save_user_data(user_id, user_data)
+    updated_root = update_profile_fields(user_id, pid, patch)
+    user_data = get_profile_view(updated_root, pid)
     return jsonify({
         "success": True,
+        "profile_id": pid,
         "strip_payment_details": bool(user_data.get('strip_payment_details', False)),
         "payment_details_mode": user_data.get('payment_details_mode', 'strip'),
         "payment_replacement_text": user_data.get('payment_replacement_text', ''),
@@ -2944,11 +3102,16 @@ def api_save_branding():
     if lock_err:
         return lock_err
 
-    from database_manager import get_user_data, save_user_data
-    user_data = get_user_data(user_id)
-    user_data['replace_all_links_with'] = str(data.get('global_link', '') or '').strip()
-    user_data['exclude_link_keywords'] = str(data.get('exclude_keywords', '') or '').strip()
-    user_data['replace_all_usernames_with'] = str(data.get('global_username', '') or '').strip()
+    from database_manager import get_user_data, get_profile_view, update_profile_fields
+    root_data = get_user_data(user_id)
+    pid, p_err = _resolve_request_profile_id(user_id, root_data, data.get('profile_id'))
+    if p_err:
+        return p_err
+    patch = {
+        'replace_all_links_with': str(data.get('global_link', '') or '').strip(),
+        'exclude_link_keywords': str(data.get('exclude_keywords', '') or '').strip(),
+        'replace_all_usernames_with': str(data.get('global_username', '') or '').strip(),
+    }
     if 'link_rules' in data and isinstance(data['link_rules'], list):
         sanitized_rules = []
         for r in data['link_rules']:
@@ -2957,9 +3120,10 @@ def api_save_branding():
                 rep_val = str(r.get('replace', '') or '').strip()
                 if m_val:
                     sanitized_rules.append({"match": m_val, "replace": rep_val})
-        user_data['link_rules'] = sanitized_rules
-    save_user_data(user_id, user_data)
-    return jsonify({"success": True, "link_rules": user_data.get('link_rules', [])})
+        patch['link_rules'] = sanitized_rules
+    updated_root = update_profile_fields(user_id, pid, patch)
+    user_data = get_profile_view(updated_root, pid)
+    return jsonify({"success": True, "profile_id": pid, "link_rules": user_data.get('link_rules', [])})
 
 @app.route('/api/manage_link_rule', methods=['POST'])
 def api_manage_link_rule():
@@ -2977,8 +3141,12 @@ def api_manage_link_rule():
     if action not in ('add', 'remove'):
         return jsonify({"error": "Invalid action"}), 400
 
-    from database_manager import get_user_data, save_user_data
-    user_data = get_user_data(user_id)
+    from database_manager import get_user_data, get_profile_view, update_profile_fields
+    root_data = get_user_data(user_id)
+    pid, p_err = _resolve_request_profile_id(user_id, root_data, data.get('profile_id'))
+    if p_err:
+        return p_err
+    user_data = get_profile_view(root_data, pid)
     rules = list(user_data.get('link_rules', []) or [])
 
     if action == 'add':
@@ -3005,9 +3173,8 @@ def api_manage_link_rule():
         elif match_kw:
             rules = [r for r in rules if not (isinstance(r, dict) and str(r.get('match', '')).strip().lower() == match_kw)]
 
-    user_data['link_rules'] = rules
-    save_user_data(user_id, user_data)
-    return jsonify({"success": True, "link_rules": rules})
+    update_profile_fields(user_id, pid, {'link_rules': rules})
+    return jsonify({"success": True, "profile_id": pid, "link_rules": rules})
 
 @app.route('/api/manage_cta', methods=['POST'])
 def api_manage_cta():
@@ -3024,9 +3191,13 @@ def api_manage_cta():
     action = data.get('action')
     if not action:
         return jsonify({"error": "Missing action"}), 400
-    from database_manager import get_user_data, save_user_data
-    user_data = get_user_data(user_id)
-    btns = user_data.get('cta_buttons', [])
+    from database_manager import get_user_data, get_profile_view, update_profile_fields
+    root_data = get_user_data(user_id)
+    pid, p_err = _resolve_request_profile_id(user_id, root_data, data.get('profile_id'))
+    if p_err:
+        return p_err
+    user_data = get_profile_view(root_data, pid)
+    btns = list(user_data.get('cta_buttons', []) or [])
     if action == 'add':
         btn_text = data.get('text', '').strip()
         btn_url = data.get('url', '').strip()
@@ -3041,9 +3212,8 @@ def api_manage_cta():
             btns.pop(idx)
     elif action == 'clear':
         btns = []
-    user_data['cta_buttons'] = btns
-    save_user_data(user_id, user_data)
-    return jsonify({"success": True, "cta_buttons": btns})
+    update_profile_fields(user_id, pid, {'cta_buttons': btns})
+    return jsonify({"success": True, "profile_id": pid, "cta_buttons": btns})
 
 @app.route('/api/save_media_url', methods=['POST'])
 def api_save_media_url():
@@ -3067,16 +3237,19 @@ def api_save_media_url():
         if lock_err:
             return lock_err
 
-    from database_manager import get_user_data, save_user_data
-    user_data = get_user_data(user_id)
+    from database_manager import get_user_data, update_profile_fields
+    root_data = get_user_data(user_id)
+    pid, p_err = _resolve_request_profile_id(user_id, root_data, data.get('profile_id'))
+    if p_err:
+        return p_err
+    patch = {}
     if m_type == 'image':
-        user_data['image_swap_url'] = url
-        user_data['image_swap_path'] = ''
+        patch = {'image_swap_url': url, 'image_swap_path': ''}
     elif m_type == 'video':
-        user_data['video_swap_url'] = url
-        user_data['video_swap_path'] = ''
-    save_user_data(user_id, user_data)
-    return jsonify({"success": True})
+        patch = {'video_swap_url': url, 'video_swap_path': ''}
+    if patch:
+        update_profile_fields(user_id, pid, patch)
+    return jsonify({"success": True, "profile_id": pid})
 
 
 @app.route('/api/signal_image/<target_user_id>/<img_id>', methods=['GET'])
@@ -3090,13 +3263,17 @@ def api_serve_signal_image(target_user_id, img_id):
     if not authorized:
         return jsonify({"error": "Unauthorized"}), 401
 
-    from database_manager import get_user_data, read_signal_image_bytes
-    user_data = get_user_data(target_user_id) or {}
+    from database_manager import get_user_data, get_profile_view, read_signal_image_bytes, has_profile_2
+    root_data = get_user_data(target_user_id) or {}
     ext = "jpg"
-    for item in (user_data.get('signal_images') or []):
-        if str(item.get('id') or '') == str(img_id):
-            ext = item.get('ext') or "jpg"
-            break
+    search_pools = [get_profile_view(root_data, "1").get('signal_images') or []]
+    if has_profile_2(root_data):
+        search_pools.append(get_profile_view(root_data, "2").get('signal_images') or [])
+    for pool in search_pools:
+        for item in pool:
+            if str(item.get('id') or '') == str(img_id):
+                ext = item.get('ext') or "jpg"
+                break
     raw_bytes, mime = read_signal_image_bytes(target_user_id, img_id, ext)
     if not raw_bytes:
         return jsonify({"error": "Image not found"}), 404
@@ -3114,23 +3291,30 @@ def api_upload_signal_images():
     if lock_err:
         return lock_err
 
-    from database_manager import MAX_SIGNAL_IMAGES, get_user_data, append_signal_image_records
+    from database_manager import MAX_SIGNAL_IMAGES, get_user_data, get_profile_view, append_signal_image_records
+    root_data = get_user_data(user_id, force_refresh=True) or {}
+    raw_pid = request.form.get('profile_id') or request.args.get('profile_id')
+    pid, p_err = _resolve_request_profile_id(user_id, root_data, raw_pid)
+    if p_err:
+        return p_err
+    cur_data = get_profile_view(root_data, pid)
     files = request.files.getlist('images') or request.files.getlist('images[]')
-    cur_data = get_user_data(user_id, force_refresh=True) or {}
     remaining = max(0, MAX_SIGNAL_IMAGES - len(cur_data.get('signal_images') or []))
+    prefix = "p2_" if pid == "2" else "sig_"
 
-    new_records, file_errors = _process_signal_file_uploads(user_id, files, remaining_slots=remaining)
+    new_records, file_errors = _process_signal_file_uploads(user_id, files, remaining_slots=remaining, id_prefix=prefix)
     raw_urls = request.form.get('urls', '').strip()
     if raw_urls and (remaining - len(new_records)) > 0:
-        new_records.extend(_build_signal_url_records(raw_urls, remaining_slots=(remaining - len(new_records))))
+        new_records.extend(_build_signal_url_records(raw_urls, remaining_slots=(remaining - len(new_records)), id_prefix=prefix))
 
     if not new_records:
         msg = file_errors[0] if file_errors else "Select one or more valid image files (JPG, PNG, WEBP)."
         return jsonify({"error": msg, "errors": file_errors}), 400
 
-    updated, added, overflow = append_signal_image_records(user_id, new_records, auto_enable=True)
+    updated, added, overflow = append_signal_image_records(user_id, new_records, auto_enable=True, profile_id=pid)
     return jsonify({
         "success": True,
+        "profile_id": pid,
         "added": added,
         "overflow": overflow,
         "errors": file_errors,
@@ -3155,27 +3339,35 @@ def api_manage_signal_images():
     from database_manager import (
         MAX_SIGNAL_IMAGES,
         get_user_data,
-        save_user_data,
+        get_profile_view,
+        update_profile_fields,
         delete_signal_image_blob,
         append_signal_image_records,
     )
+    root_data = get_user_data(user_id, force_refresh=True) or {}
+    pid, p_err = _resolve_request_profile_id(user_id, root_data, data.get('profile_id'))
+    if p_err:
+        return p_err
+    prefix = "p2_" if pid == "2" else "sig_"
 
     if action == 'add_urls':
-        cur = get_user_data(user_id, force_refresh=True) or {}
+        cur = get_profile_view(root_data, pid)
         remaining = max(0, MAX_SIGNAL_IMAGES - len(cur.get('signal_images') or []))
-        recs = _build_signal_url_records(data.get('urls', ''), remaining_slots=remaining)
+        recs = _build_signal_url_records(data.get('urls', ''), remaining_slots=remaining, id_prefix=prefix)
         if not recs:
             return jsonify({"error": "Enter at least one valid http:// or https:// image link."}), 400
-        updated, added, overflow = append_signal_image_records(user_id, recs, auto_enable=True)
+        updated, added, overflow = append_signal_image_records(user_id, recs, auto_enable=True, profile_id=pid)
         return jsonify({
             "success": True,
+            "profile_id": pid,
             "added": added,
             "overflow": overflow,
             "signal_image_enabled": bool(updated.get('signal_image_enabled', True)),
             "signal_images": format_signal_images_for_api(user_id, updated.get('signal_images', [])),
         })
 
-    user_data = get_user_data(user_id, force_refresh=True) or {}
+    user_data = get_profile_view(root_data, pid)
+    patch = {}
     if action == 'delete':
         img_id = str(data.get('image_id') or '').strip()
         kept = []
@@ -3184,31 +3376,31 @@ def api_manage_signal_images():
                 delete_signal_image_blob(user_id, item)
             else:
                 kept.append(item)
-        user_data['signal_images'] = kept
-        save_user_data(user_id, user_data)
+        patch['signal_images'] = kept
     elif action == 'clear':
         for item in (user_data.get('signal_images') or []):
             delete_signal_image_blob(user_id, item)
-        user_data['signal_images'] = []
-        user_data['signal_image_enabled'] = False
-        save_user_data(user_id, user_data)
+        patch['signal_images'] = []
+        patch['signal_image_enabled'] = False
     elif action == 'save_settings':
         if 'enabled' in data:
-            user_data['signal_image_enabled'] = bool(data.get('enabled'))
+            patch['signal_image_enabled'] = bool(data.get('enabled'))
         mode = str(data.get('mode') or user_data.get('signal_image_mode', 'random')).strip().lower()
-        user_data['signal_image_mode'] = mode if mode in ('random', 'sequence') else 'random'
+        patch['signal_image_mode'] = mode if mode in ('random', 'sequence') else 'random'
         if 'keywords' in data:
-            user_data['signal_image_keywords'] = str(data.get('keywords') or '').strip()[:400]
-        save_user_data(user_id, user_data)
+            patch['signal_image_keywords'] = str(data.get('keywords') or '').strip()[:400]
     else:
         return jsonify({"error": "Unknown action"}), 400
 
+    updated_root = update_profile_fields(user_id, pid, patch)
+    updated_view = get_profile_view(updated_root, pid)
     return jsonify({
         "success": True,
-        "signal_image_enabled": bool(user_data.get('signal_image_enabled', False)),
-        "signal_image_mode": user_data.get('signal_image_mode', 'random'),
-        "signal_image_keywords": user_data.get('signal_image_keywords', ''),
-        "signal_images": format_signal_images_for_api(user_id, user_data.get('signal_images', [])),
+        "profile_id": pid,
+        "signal_image_enabled": bool(updated_view.get('signal_image_enabled', False)),
+        "signal_image_mode": updated_view.get('signal_image_mode', 'random'),
+        "signal_image_keywords": updated_view.get('signal_image_keywords', ''),
+        "signal_images": format_signal_images_for_api(user_id, updated_view.get('signal_images', [])),
     })
 
 
@@ -3225,13 +3417,17 @@ def api_save_watermark():
         if lock_err:
             return lock_err
 
-    from database_manager import get_user_data, save_user_data
-    user_data = get_user_data(user_id)
-    user_data['ai_watermark_mode'] = data.get('mode', 'off')
-    user_data['ai_watermark_target'] = data.get('target', '').strip()
-    user_data['ai_watermark_replace'] = data.get('replace', '').strip()
-    save_user_data(user_id, user_data)
-    return jsonify({"success": True})
+    from database_manager import get_user_data, update_profile_fields
+    root_data = get_user_data(user_id)
+    pid, p_err = _resolve_request_profile_id(user_id, root_data, data.get('profile_id'))
+    if p_err:
+        return p_err
+    update_profile_fields(user_id, pid, {
+        'ai_watermark_mode': data.get('mode', 'off'),
+        'ai_watermark_target': data.get('target', '').strip(),
+        'ai_watermark_replace': data.get('replace', '').strip(),
+    })
+    return jsonify({"success": True, "profile_id": pid})
 
 @app.route('/api/set_drip', methods=['POST'])
 def api_set_drip():
@@ -3247,13 +3443,16 @@ def api_set_drip():
         if lock_err:
             return lock_err
 
-    from database_manager import get_user_data, save_user_data
-    user_data = get_user_data(user_id)
-    user_data['drip_interval'] = int(interval)
+    from database_manager import get_user_data, update_profile_fields
+    root_data = get_user_data(user_id)
+    pid, p_err = _resolve_request_profile_id(user_id, root_data, data.get('profile_id'))
+    if p_err:
+        return p_err
+    patch = {'drip_interval': int(interval)}
     if int(interval) == 0:
-        user_data['drip_queue'] = []
-    save_user_data(user_id, user_data)
-    return jsonify({"success": True, "interval": int(interval)})
+        patch['drip_queue'] = []
+    update_profile_fields(user_id, pid, patch)
+    return jsonify({"success": True, "profile_id": pid, "interval": int(interval)})
 
 @app.route('/api/save_sleep_mode', methods=['POST'])
 def api_save_sleep_mode():
@@ -3268,16 +3467,20 @@ def api_save_sleep_mode():
         if lock_err:
             return lock_err
 
-    from database_manager import get_user_data, save_user_data
-    user_data = get_user_data(user_id)
-    user_data['sleep_mode'] = {
-        "enabled": bool(data.get('enabled', False)),
-        "start_time": data.get('start_time', '22:00'),
-        "end_time": data.get('end_time', '08:00'),
-        "timezone_offset": float(data.get('timezone_offset', 0))
-    }
-    save_user_data(user_id, user_data)
-    return jsonify({"success": True})
+    from database_manager import get_user_data, update_profile_fields
+    root_data = get_user_data(user_id)
+    pid, p_err = _resolve_request_profile_id(user_id, root_data, data.get('profile_id'))
+    if p_err:
+        return p_err
+    update_profile_fields(user_id, pid, {
+        'sleep_mode': {
+            "enabled": bool(data.get('enabled', False)),
+            "start_time": data.get('start_time', '22:00'),
+            "end_time": data.get('end_time', '08:00'),
+            "timezone_offset": float(data.get('timezone_offset', 0))
+        }
+    })
+    return jsonify({"success": True, "profile_id": pid})
 
 @app.route('/api/save_auto_delete', methods=['POST'])
 def api_save_auto_delete():
@@ -3293,11 +3496,13 @@ def api_save_auto_delete():
         if lock_err:
             return lock_err
 
-    from database_manager import get_user_data, save_user_data
-    user_data = get_user_data(user_id)
-    user_data['auto_delete_limit'] = int(limit)
-    save_user_data(user_id, user_data)
-    return jsonify({"success": True, "limit": int(limit)})
+    from database_manager import get_user_data, update_profile_fields
+    root_data = get_user_data(user_id)
+    pid, p_err = _resolve_request_profile_id(user_id, root_data, data.get('profile_id'))
+    if p_err:
+        return p_err
+    update_profile_fields(user_id, pid, {'auto_delete_limit': int(limit)})
+    return jsonify({"success": True, "profile_id": pid, "limit": int(limit)})
 
 @app.route('/miniapp')
 def miniapp():

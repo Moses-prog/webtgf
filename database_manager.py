@@ -1,6 +1,7 @@
 import os
 import json
 import re
+import copy
 import time
 import base64
 import threading
@@ -19,6 +20,443 @@ MAX_SIGNAL_IMAGES = 30
 SIGNAL_IMAGES_DIR = os.path.join("database", "images", "signals")
 _signal_global_lock = threading.Lock()
 _signal_user_locks = {}
+_profile_global_lock = threading.Lock()
+_profile_user_locks = {}
+
+
+def _get_profile_lock(chat_id):
+    key = str(chat_id)
+    with _profile_global_lock:
+        lock = _profile_user_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _profile_user_locks[key] = lock
+        return lock
+
+
+MAX_PROFILES = 2
+MAX_PROFILE_NAME_LEN = 24
+_DEFAULT_SLEEP_MODE = {"enabled": False, "start_time": "22:00", "end_time": "08:00", "timezone_offset": 0}
+
+PROFILE_SCOPED_DEFAULTS = {
+    "sources": [],
+    "targets": [],
+    "text_swaps": {},
+    "image_swap_url": "",
+    "image_swap_path": "",
+    "image_override_enabled": True,
+    "video_swap_url": "",
+    "video_swap_path": "",
+    "video_override_enabled": True,
+    "signal_image_enabled": False,
+    "signal_image_mode": "random",
+    "signal_image_keywords": "",
+    "signal_images": [],
+    "signal_image_index": 0,
+    "ai_watermark_mode": "off",
+    "ai_watermark_target": "",
+    "ai_watermark_replace": "",
+    "replace_all_links_with": "",
+    "exclude_link_keywords": "",
+    "link_rules": [],
+    "replace_all_usernames_with": "",
+    "strip_payment_details": False,
+    "payment_details_mode": "strip",
+    "payment_replacement_text": "",
+    "cta_buttons": [],
+    "smart_delay_enabled": False,
+    "disable_voicenotes": False,
+    "drip_interval": 0,
+    "drip_queue": [],
+    "last_drip_time": 0,
+    "sleep_mode": _DEFAULT_SLEEP_MODE,
+    "mirror_delete": False,
+    "auto_delete_limit": 0,
+    "last_auto_clean": 0,
+    "deletion_pin": "",
+    "pending_wipe": None,
+}
+PROFILE_SCOPED_KEYS = tuple(PROFILE_SCOPED_DEFAULTS.keys())
+
+_EMOJI_STRIP_RE = re.compile(
+    "["
+    "\U0001F000-\U0001FAFF"
+    "\U00002600-\U000027BF"
+    "\U00002300-\U000023FF"
+    "\U00002B00-\U00002BFF"
+    "\U0000200D"
+    "\U0000FE0E-\U0000FE0F"
+    "\U000020E3"
+    "\U0001F1E6-\U0001F1FF"
+    "\U00002190-\U000021FF"
+    "\U000025A0-\U000025FF"
+    "\U00002900-\U0000297F"
+    "\U00003030\U0000303D\U00003297\U00003299"
+    "]+",
+    flags=re.UNICODE,
+)
+
+
+def strip_emojis_text(raw):
+    text = str(raw or "")
+    text = _EMOJI_STRIP_RE.sub("", text)
+    text = re.sub(r"[\x00-\x1f\x7f]+", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def sanitize_profile_name(raw, default_name="Profile 1", allow_empty=False):
+    cleaned = strip_emojis_text(raw)[:MAX_PROFILE_NAME_LEN].strip()
+    if not cleaned:
+        return "" if allow_empty else default_name
+    return cleaned
+
+
+def normalize_profile_id(raw_pid):
+    val = str(raw_pid or "1").strip().lower()
+    if val in ("2", "p2", "profile_2", "profile2"):
+        return "2"
+    return "1"
+
+
+def is_vip_user(chat_id, user_data=None):
+    admin_id = str(os.getenv("ADMIN_ID", "5628105961")).strip()
+    if admin_id and str(chat_id).strip() == admin_id:
+        return True
+    data = user_data if isinstance(user_data, dict) else get_user_data(chat_id)
+    if not isinstance(data, dict):
+        return False
+    if data.get("pro_paused") or data.get("pro_expired_at"):
+        return False
+    return bool(data.get("is_pro")) and not data.get("pro_expiry")
+
+
+def has_profile_2(user_data):
+    extra = (user_data or {}).get("extra_profiles") if isinstance(user_data, dict) else None
+    return isinstance(extra, dict) and isinstance(extra.get("2"), dict)
+
+
+def has_active_multi_profiles(chat_id, user_data=None):
+    data = user_data if isinstance(user_data, dict) else get_user_data(chat_id)
+    return has_profile_2(data) and is_vip_user(chat_id, data)
+
+
+def get_profile_name(user_data, profile_id="1"):
+    pid = normalize_profile_id(profile_id)
+    default_name = f"Profile {pid}"
+    names = (user_data or {}).get("profile_names") if isinstance(user_data, dict) else None
+    if isinstance(names, dict) and pid in names:
+        return sanitize_profile_name(names.get(pid), default_name=default_name)
+    if pid == "2" and has_profile_2(user_data):
+        raw_p2_name = user_data["extra_profiles"]["2"].get("name")
+        if raw_p2_name:
+            return sanitize_profile_name(raw_p2_name, default_name=default_name)
+    return default_name
+
+
+def is_profile_paused(chat_id, user_data, profile_id="1"):
+    pid = normalize_profile_id(profile_id)
+    if pid == "1":
+        return False
+    if not has_profile_2(user_data):
+        return True
+    if not is_vip_user(chat_id, user_data):
+        return True
+    return bool(user_data["extra_profiles"]["2"].get("paused", False))
+
+
+def get_profile_view(user_data, profile_id="1"):
+    pid = normalize_profile_id(profile_id)
+    base = user_data if isinstance(user_data, dict) else {}
+    if pid == "1":
+        view = copy.deepcopy(base)
+        for k, default_v in PROFILE_SCOPED_DEFAULTS.items():
+            if k not in view or view[k] is None:
+                view[k] = copy.deepcopy(default_v)
+        return view
+
+    # Profile 2: share ONLY account-level fields from root, keep all PROFILE_SCOPED_KEYS isolated
+    view = {}
+    for k, v in base.items():
+        if k in PROFILE_SCOPED_DEFAULTS or k in ("extra_profiles", "profile_names"):
+            continue
+        view[k] = copy.deepcopy(v)
+    p2_raw = (base.get("extra_profiles") or {}).get("2") if has_profile_2(base) else {}
+    if not isinstance(p2_raw, dict):
+        p2_raw = {}
+    for k, default_v in PROFILE_SCOPED_DEFAULTS.items():
+        if k in p2_raw and p2_raw[k] is not None:
+            view[k] = copy.deepcopy(p2_raw[k])
+        else:
+            view[k] = copy.deepcopy(default_v)
+    view["profile_paused"] = bool(p2_raw.get("paused", False))
+    return view
+
+
+def save_profile_data(chat_id, profile_id, profile_data):
+    pid = normalize_profile_id(profile_id)
+    lock = _get_profile_lock(chat_id)
+    with lock:
+        root = get_user_data(chat_id, force_refresh=True)
+        if not isinstance(root, dict):
+            root = {}
+        if pid == "1":
+            for k in PROFILE_SCOPED_KEYS:
+                if k in profile_data:
+                    root[k] = copy.deepcopy(profile_data[k])
+            save_user_data(chat_id, root)
+            return root
+        extra = dict(root.get("extra_profiles") or {}) if isinstance(root.get("extra_profiles"), dict) else {}
+        p2 = dict(extra.get("2") or {}) if isinstance(extra.get("2"), dict) else {}
+        for k in PROFILE_SCOPED_KEYS:
+            if k in profile_data:
+                p2[k] = copy.deepcopy(profile_data[k])
+        p2.setdefault("created_at", int(time.time()))
+        p2.setdefault("paused", False)
+        extra["2"] = p2
+        root["extra_profiles"] = extra
+        save_user_data(chat_id, root)
+        return root
+
+
+def update_profile_fields(chat_id, profile_id, fields):
+    pid = normalize_profile_id(profile_id)
+    if not isinstance(fields, dict) or not fields:
+        return get_user_data(chat_id)
+    lock = _get_profile_lock(chat_id)
+    with lock:
+        root = get_user_data(chat_id, force_refresh=True)
+        if not isinstance(root, dict):
+            root = {}
+        if pid == "1":
+            for k, v in fields.items():
+                root[k] = copy.deepcopy(v)
+        else:
+            extra = dict(root.get("extra_profiles") or {}) if isinstance(root.get("extra_profiles"), dict) else {}
+            p2 = dict(extra.get("2") or {}) if isinstance(extra.get("2"), dict) else {}
+            for k, v in fields.items():
+                p2[k] = copy.deepcopy(v)
+            p2.setdefault("created_at", int(time.time()))
+            p2.setdefault("paused", False)
+            extra["2"] = p2
+            root["extra_profiles"] = extra
+        save_user_data(chat_id, root)
+        return root
+
+
+def create_profile_2(chat_id, raw_name="Profile 2"):
+    lock = _get_profile_lock(chat_id)
+    with lock:
+        root = get_user_data(chat_id, force_refresh=True)
+        if not is_vip_user(chat_id, root):
+            return None, "Multi-Profile is a VIP (Lifetime PRO) feature. Message @apklord55 to upgrade to VIP."
+        if has_profile_2(root):
+            return None, "Maximum of 2 profiles reached."
+        clean_name = sanitize_profile_name(raw_name, default_name="", allow_empty=True)
+        if not clean_name:
+            clean_name = "Profile 2"
+        p2 = copy.deepcopy(PROFILE_SCOPED_DEFAULTS)
+        p2["created_at"] = int(time.time())
+        p2["paused"] = False
+        extra = dict(root.get("extra_profiles") or {}) if isinstance(root.get("extra_profiles"), dict) else {}
+        extra["2"] = p2
+        root["extra_profiles"] = extra
+        names = dict(root.get("profile_names") or {}) if isinstance(root.get("profile_names"), dict) else {}
+        names.setdefault("1", sanitize_profile_name(names.get("1"), default_name="Profile 1"))
+        names["2"] = clean_name
+        root["profile_names"] = names
+        save_user_data(chat_id, root)
+        return root, None
+
+
+def rename_profile(chat_id, profile_id, raw_name):
+    pid = normalize_profile_id(profile_id)
+    had_emoji = bool(_EMOJI_STRIP_RE.search(str(raw_name or "")))
+    clean_name = sanitize_profile_name(raw_name, default_name="", allow_empty=True)
+    if not clean_name:
+        return None, None, "Profile name must contain plain text only (no emojis)."
+    lock = _get_profile_lock(chat_id)
+    with lock:
+        root = get_user_data(chat_id, force_refresh=True)
+        if not is_vip_user(chat_id, root):
+            return None, None, "Multi-Profile is a VIP (Lifetime PRO) feature. Message @apklord55 to upgrade to VIP."
+        if pid == "2" and not has_profile_2(root):
+            return None, None, "Profile 2 has not been created yet."
+        names = dict(root.get("profile_names") or {}) if isinstance(root.get("profile_names"), dict) else {}
+        names.setdefault("1", "Profile 1")
+        names[pid] = clean_name
+        root["profile_names"] = names
+        save_user_data(chat_id, root)
+        return root, clean_name, ("stripped" if had_emoji else None)
+
+
+def set_profile_paused(chat_id, profile_id, paused):
+    pid = normalize_profile_id(profile_id)
+    if pid == "1":
+        return None, "Profile 1 cannot be paused here."
+    lock = _get_profile_lock(chat_id)
+    with lock:
+        root = get_user_data(chat_id, force_refresh=True)
+        if not is_vip_user(chat_id, root):
+            return None, "Multi-Profile is a VIP (Lifetime PRO) feature. Message @apklord55 to upgrade to VIP."
+        if not has_profile_2(root):
+            return None, "Profile 2 has not been created yet."
+        extra = dict(root.get("extra_profiles") or {})
+        p2 = dict(extra["2"])
+        p2["paused"] = bool(paused)
+        extra["2"] = p2
+        root["extra_profiles"] = extra
+        save_user_data(chat_id, root)
+        return root, None
+
+
+def delete_profile_2(chat_id):
+    lock = _get_profile_lock(chat_id)
+    with lock:
+        root = get_user_data(chat_id, force_refresh=True)
+        if not has_profile_2(root):
+            return root, None
+        p2 = root["extra_profiles"]["2"]
+        for item in (p2.get("signal_images") or []):
+            try:
+                delete_signal_image_blob(chat_id, item)
+            except Exception:
+                pass
+        for path_key in ("image_swap_path", "video_swap_path"):
+            p = str(p2.get(path_key) or "").strip()
+            if p and "_p2" in os.path.basename(p) and os.path.exists(p):
+                try:
+                    os.remove(p)
+                except Exception:
+                    pass
+        extra = dict(root.get("extra_profiles") or {})
+        extra.pop("2", None)
+        if extra:
+            root["extra_profiles"] = extra
+        else:
+            root.pop("extra_profiles", None)
+        if isinstance(root.get("profile_names"), dict):
+            names = dict(root["profile_names"])
+            names.pop("2", None)
+            if names:
+                root["profile_names"] = names
+            else:
+                root.pop("profile_names", None)
+        save_user_data(chat_id, root)
+        return root, None
+
+
+def normalize_channel_match_keys(raw_channel):
+    s = str(raw_channel or "").strip()
+    if not s:
+        return set()
+    sl = s.lower()
+    keys = {sl}
+    m_c = re.search(r"t\.me/c/(\d+)", sl)
+    if m_c:
+        digits = m_c.group(1)
+        keys.add(digits)
+        keys.add(f"-100{digits}")
+        return keys
+    m_pub = re.search(r"t\.me/([a-z0-9_]+)", sl)
+    if m_pub and "t.me/+" not in sl and "/joinchat/" not in sl:
+        uname = m_pub.group(1)
+        keys.add(uname)
+        keys.add(f"@{uname}")
+        return keys
+    if sl.startswith("@"):
+        uname = sl.lstrip("@")
+        if uname:
+            keys.add(uname)
+            keys.add(f"@{uname}")
+        return keys
+    if sl.startswith("-100") and sl[4:].isdigit():
+        digits = sl[4:]
+        keys.add(digits)
+        keys.add(f"-100{digits}")
+        return keys
+    if sl.lstrip("-").isdigit():
+        digits = sl.lstrip("-")
+        keys.add(digits)
+        keys.add(f"-100{digits}")
+        return keys
+    return keys
+
+
+def find_source_conflict_profile(user_data, channel_raw, target_profile_id="1", entity_cache=None):
+    target_pid = normalize_profile_id(target_profile_id)
+    if not has_profile_2(user_data):
+        return None, None
+    other_pid = "2" if target_pid == "1" else "1"
+    other_view = get_profile_view(user_data, other_pid)
+    other_sources = other_view.get("sources") or []
+    cand_keys = normalize_channel_match_keys(channel_raw)
+    if isinstance(entity_cache, dict):
+        for k in list(cand_keys):
+            cached = entity_cache.get(k)
+            if cached is not None:
+                cid = cached if isinstance(cached, int) else getattr(cached, "id", None)
+                if cid:
+                    cand_keys |= normalize_channel_match_keys(cid)
+    for existing in other_sources:
+        ex_keys = normalize_channel_match_keys(existing)
+        if isinstance(entity_cache, dict):
+            for k in list(ex_keys):
+                cached = entity_cache.get(k)
+                if cached is not None:
+                    cid = cached if isinstance(cached, int) else getattr(cached, "id", None)
+                    if cid:
+                        ex_keys |= normalize_channel_match_keys(cid)
+        if cand_keys & ex_keys:
+            return other_pid, get_profile_name(user_data, other_pid)
+    return None, None
+
+
+def get_active_profile_ids(chat_id, user_data):
+    ids = ["1"]
+    if has_profile_2(user_data) and is_vip_user(chat_id, user_data):
+        if not bool(user_data["extra_profiles"]["2"].get("paused", False)):
+            ids.append("2")
+    return ids
+
+
+def build_profiles_summary(chat_id, user_data):
+    vip = is_vip_user(chat_id, user_data)
+    p2_exists = has_profile_2(user_data)
+    p2_tier_paused = bool(p2_exists and not vip)
+    p1_view = get_profile_view(user_data, "1")
+    profiles = [
+        {
+            "id": "1",
+            "name": get_profile_name(user_data, "1"),
+            "sources_count": len(p1_view.get("sources") or []),
+            "targets_count": len(p1_view.get("targets") or []),
+            "paused": False,
+            "tier_paused": False,
+            "can_access": True,
+        }
+    ]
+    if p2_exists:
+        p2_view = get_profile_view(user_data, "2")
+        manual_paused = bool(user_data["extra_profiles"]["2"].get("paused", False))
+        profiles.append({
+            "id": "2",
+            "name": get_profile_name(user_data, "2"),
+            "sources_count": len(p2_view.get("sources") or []),
+            "targets_count": len(p2_view.get("targets") or []),
+            "paused": manual_paused or p2_tier_paused,
+            "manual_paused": manual_paused,
+            "tier_paused": p2_tier_paused,
+            "can_access": vip,
+        })
+    return {
+        "is_vip": vip,
+        "max_profiles": MAX_PROFILES,
+        "has_profile_2": p2_exists,
+        "has_multi_profiles": bool(vip and p2_exists),
+        "profile_2_tier_paused": p2_tier_paused,
+        "profiles": profiles,
+    }
 
 
 def _get_signal_lock(chat_id):
@@ -368,6 +806,14 @@ FEATURE_CATALOG = [
         "default_msg": "Check out the complete WP Relay guide covering Multi-Link Rules, Word Swaps, Drip Pacer, Deletion Suite, and Quick Commands.",
         "default_btn": "Read How-To Guide",
     },
+    {
+        "key": "profiles",
+        "label": "Multi-Profile Forwarding [VIP]",
+        "bot_cmd": "/profiles",
+        "default_title": "Separate Profiles for VIP Members",
+        "default_msg": "Run two completely separate forwarding profiles on one account (for example Casino and Affiliate) with their own sources, targets, links, word swaps, sleep mode, and drip queues.",
+        "default_btn": "Open Profiles",
+    },
 ]
 
 _VALID_FEATURE_KEYS = {item["key"]: item for item in FEATURE_CATALOG}
@@ -566,12 +1012,14 @@ def delete_signal_image_blob(chat_id, item):
             print(f"[SIGNAL IMAGE SUPABASE DELETE ERROR] {e}")
 
 
-def append_signal_image_records(chat_id, new_items, auto_enable=True):
-    """Thread-safely append signal image records for a tenant (safe for album uploads)."""
+def append_signal_image_records(chat_id, new_items, auto_enable=True, profile_id="1"):
+    """Thread-safely append signal image records for a tenant profile (safe for album uploads)."""
+    pid = normalize_profile_id(profile_id)
     lock = _get_signal_lock(chat_id)
     with lock:
-        user_data = get_user_data(chat_id, force_refresh=True)
-        existing = list(user_data.get("signal_images") or [])
+        root_data = get_user_data(chat_id, force_refresh=True)
+        prof_view = get_profile_view(root_data, pid)
+        existing = list(prof_view.get("signal_images") or [])
         added = 0
         overflow = 0
         for item in (new_items or []):
@@ -581,8 +1029,8 @@ def append_signal_image_records(chat_id, new_items, auto_enable=True):
                 continue
             existing.append(item)
             added += 1
-        user_data["signal_images"] = existing
+        fields = {"signal_images": existing}
         if auto_enable and existing:
-            user_data["signal_image_enabled"] = True
-        save_user_data(chat_id, user_data)
-        return user_data, added, overflow
+            fields["signal_image_enabled"] = True
+        updated_root = update_profile_fields(chat_id, pid, fields)
+        return get_profile_view(updated_root, pid), added, overflow

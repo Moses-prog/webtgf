@@ -7,7 +7,13 @@ from telethon.sessions import StringSession, MemorySession
 from telethon.errors import MessageNotModifiedError, SessionPasswordNeededError
 from dotenv import load_dotenv, set_key
 
-from database_manager import get_user_data, save_user_data, get_all_users, get_tenants, save_tenants, get_feature_toggles, save_feature_toggles
+from database_manager import (
+    get_user_data, save_user_data, get_all_users, get_tenants, save_tenants, get_feature_toggles, save_feature_toggles,
+    get_profile_view, get_profile_name, save_profile_data, update_profile_fields,
+    create_profile_2, rename_profile, set_profile_paused, delete_profile_2,
+    is_vip_user, has_profile_2, has_active_multi_profiles, build_profiles_summary,
+    find_source_conflict_profile, normalize_profile_id,
+)
 
 ENV_FILE = '.env'
 TENANTS_FILE = 'tenants.json'
@@ -21,6 +27,98 @@ bot = TelegramClient(MemorySession(), API_ID, API_HASH)
 
 user_states = {}
 login_sessions = {}  # Temporary storage for OTP login clients
+active_profiles = {}  # chat_id -> "1" or "2"
+pending_profile_action = {}  # chat_id -> ("feat", key) | ("menu", None)
+
+
+def _get_selected_profile_id(chat_id, root_data=None):
+    root = root_data if isinstance(root_data, dict) else get_user_data(chat_id)
+    if not has_active_multi_profiles(chat_id, root):
+        return "1"
+    pid = active_profiles.get(chat_id)
+    return pid if pid in ("1", "2") else None
+
+
+def _eff_profile_id(chat_id, root_data=None):
+    return _get_selected_profile_id(chat_id, root_data) or "1"
+
+
+def _get_prof(chat_id, root_data=None):
+    root = root_data if isinstance(root_data, dict) else get_user_data(chat_id)
+    return get_profile_view(root, _eff_profile_id(chat_id, root))
+
+
+def _save_prof(chat_id, prof_data):
+    pid = _eff_profile_id(chat_id)
+    return save_profile_data(chat_id, pid, prof_data)
+
+
+def _build_profile_picker_panel(chat_id, root_data=None):
+    root = root_data if isinstance(root_data, dict) else get_user_data(chat_id)
+    summary = build_profiles_summary(chat_id, root)
+    lines = ["**Select a Profile**", "", "Choose which profile you want to manage before continuing."]
+    buttons = []
+    for p in summary["profiles"]:
+        status_txt = " (Paused)" if p.get("paused") else ""
+        label = f"{p['name']}{status_txt} ({p['sources_count']}S / {p['targets_count']}T)"
+        buttons.append([Button.inline(label, f"select_profile:{p['id']}".encode("utf-8"))])
+    buttons.append([Button.inline("Manage Profiles", b"menu_profiles")])
+    return "\n".join(lines), buttons
+
+
+def _build_profiles_menu(chat_id, root_data=None):
+    root = root_data if isinstance(root_data, dict) else get_user_data(chat_id)
+    summary = build_profiles_summary(chat_id, root)
+    if not summary["is_vip"]:
+        msg = (
+            "**Profiles**\n\n"
+            "Multi-Profile forwarding is available for VIP (Lifetime PRO) members only.\n\n"
+            "Message Admin @apklord55 to upgrade to VIP."
+        )
+        if summary["profile_2_tier_paused"]:
+            msg += "\n\nYour second profile is paused and safely saved. It will resume automatically once VIP access is restored."
+        buttons = [
+            [Button.url("Message Admin for VIP", "https://t.me/apklord55")],
+            [Button.inline("Back", b"back")],
+        ]
+        return msg, buttons
+
+    lines = [
+        "**Profiles (VIP)**",
+        "",
+        "Run up to 2 separate forwarding profiles on one account. Each profile keeps its own sources, targets, links, word swaps, media, sleep mode, and drip queue.",
+        "Profile names use plain text only (no emojis).",
+        "",
+    ]
+    buttons = []
+    for p in summary["profiles"]:
+        state_lbl = "Paused" if p.get("paused") else "Active"
+        lines.append(f"- **{p['name']}** [{state_lbl}] — Sources: {p['sources_count']} | Targets: {p['targets_count']}")
+    active_pid = _eff_profile_id(chat_id, root)
+    lines.append("")
+    lines.append(f"Currently selected: **{get_profile_name(root, active_pid)}**")
+
+    if not summary["has_profile_2"]:
+        buttons.append([Button.inline("Create Profile 2", b"profile_create")])
+        buttons.append([Button.inline("Rename Profile 1", b"profile_rename:1")])
+    else:
+        p2 = summary["profiles"][1]
+        buttons.append([
+            Button.inline(f"Open {summary['profiles'][0]['name']}", b"select_profile:1"),
+            Button.inline(f"Open {p2['name']}", b"select_profile:2"),
+        ])
+        buttons.append([
+            Button.inline("Rename Profile 1", b"profile_rename:1"),
+            Button.inline("Rename Profile 2", b"profile_rename:2"),
+        ])
+        pause_lbl = "Resume Profile 2" if p2.get("manual_paused") else "Pause Profile 2"
+        pause_cb = b"profile_resume:2" if p2.get("manual_paused") else b"profile_pause:2"
+        buttons.append([
+            Button.inline(pause_lbl, pause_cb),
+            Button.inline("Delete Profile 2", b"profile_delete_confirm:2"),
+        ])
+    buttons.append([Button.inline("Back", b"back")])
+    return "\n".join(lines), buttons
 
 
 
@@ -39,12 +137,14 @@ def is_tenant(chat_id):
     return str(chat_id) in get_tenants()
 
 def get_main_keyboard(chat_id):
-    user_data = get_user_data(chat_id)
+    root_data = get_user_data(chat_id)
+    pid = _eff_profile_id(chat_id, root_data)
+    user_data = get_profile_view(root_data, pid)
     sources = user_data.get('sources', [])
     targets = user_data.get('targets', [])
     
     # Check if they have an active session string configured
-    has_session = bool(user_data.get('session_string', ''))
+    has_session = bool(root_data.get('session_string', ''))
     status_text = "🟢 Connected" if has_session else "🔴 Disconnected"
     
     buttons = [
@@ -56,6 +156,11 @@ def get_main_keyboard(chat_id):
         buttons.append([Button.inline("🛠️ Manual Session Login", b"manual_session")])
         buttons.append([Button.inline("💬 24/7 Support", b"menu_support"), Button.inline("ℹ️ About Us", b"menu_about")])
     else:
+        if has_active_multi_profiles(chat_id, root_data):
+            pname = get_profile_name(root_data, pid)
+            buttons.append([Button.inline(f"Profile: {pname} (Switch)", b"switch_profile"), Button.inline("Manage Profiles", b"menu_profiles")])
+        else:
+            buttons.append([Button.inline("Profiles", b"menu_profiles")])
         buttons.extend([
             [Button.inline(f"📌 Sources ({len(sources)})", b"menu_sources"), Button.inline(f"🎯 Targets ({len(targets)})", b"menu_targets")],
             [Button.inline("✨ Modification Rules", b"menu_modifications"), Button.inline("🚀 Auto-Posting Suite [PRO 💎]", b"menu_autoposting")],
@@ -67,7 +172,7 @@ def get_main_keyboard(chat_id):
     
     try:
         from channel_engine import OFFICIAL_CHANNEL_URL
-        if not user_data.get("official_channel_joined", False):
+        if not root_data.get("official_channel_joined", False):
             buttons.append([Button.url("Join Official Channel", OFFICIAL_CHANNEL_URL)])
     except Exception:
         pass
@@ -337,13 +442,20 @@ async def open_feature_in_bot(event, chat_id, feature_key, respond_mode=True):
         "howto": "instructions",
         "help": "instructions",
         "guide": "instructions",
+        "profile": "profiles",
+        "profiles": "profiles",
     }
     key = alias_map.get(key, key)
     if key not in _VALID_FEATURE_KEYS:
         key = "links"
 
-    user_data = get_user_data(chat_id)
-    has_session = bool(user_data.get("session_string", ""))
+    root_data = get_user_data(chat_id)
+    if key == "profiles":
+        txt, btns = _build_profiles_menu(chat_id, root_data)
+        await event.respond(txt, buttons=btns)
+        return
+    user_data = get_profile_view(root_data, _eff_profile_id(chat_id, root_data))
+    has_session = bool(root_data.get("session_string", ""))
     toggles = get_feature_toggles() or {}
 
     async def reply(msg_txt, btns=None):
@@ -623,7 +735,19 @@ async def start(event):
         start_arg = ""
     if start_arg.lower().startswith("feat_"):
         feat_key = start_arg[5:].strip().lower()
+        if feat_key not in ("profiles", "profile") and has_active_multi_profiles(chat_id, user_data) and _get_selected_profile_id(chat_id, user_data) is None:
+            pending_profile_action[chat_id] = ("feat", feat_key)
+            p_txt, p_btns = _build_profile_picker_panel(chat_id, user_data)
+            await event.respond(p_txt, buttons=p_btns)
+            return
         await open_feature_in_bot(event, chat_id, feat_key, respond_mode=True)
+        return
+
+    if has_active_multi_profiles(chat_id, user_data):
+        active_profiles.pop(chat_id, None)
+        pending_profile_action[chat_id] = ("menu", None)
+        p_txt, p_btns = _build_profile_picker_panel(chat_id, user_data)
+        await event.respond(p_txt, buttons=p_btns)
         return
 
     if not user_data.get('session_string'):
@@ -649,15 +773,20 @@ async def feature_cmd_handler(event):
         await event.respond(
             "🧭 **Available Bot Feature Commands:**\n\n"
             "`/links` • `/signals` • `/payment` • `/words` • `/sources`\n"
-            "`/targets` • `/cta` • `/image` • `/video`\n"
+            "`/targets` • `/profiles` • `/cta` • `/image` • `/video`\n"
             "`/drip` • `/sleep` • `/deletion` • `/settings` • `/guide`",
             buttons=get_main_keyboard(chat_id)
         )
         return
+    if arg not in ("profiles", "profile") and has_active_multi_profiles(chat_id, user_data) and _get_selected_profile_id(chat_id, user_data) is None:
+        pending_profile_action[chat_id] = ("feat", arg)
+        p_txt, p_btns = _build_profile_picker_panel(chat_id, user_data)
+        await event.respond(p_txt, buttons=p_btns)
+        return
     await open_feature_in_bot(event, chat_id, arg, respond_mode=True)
 
 
-@bot.on(events.NewMessage(pattern=r'^/(links|signals|mines|payment|account|words|sources|targets|cta|image|video|drip|sleep|deletion|settings|guide|howto)(?:@\w+)?$'))
+@bot.on(events.NewMessage(pattern=r'^/(links|signals|mines|payment|account|words|sources|targets|cta|image|video|drip|sleep|deletion|settings|guide|howto|profiles|profile)(?:@\w+)?$'))
 async def direct_feature_slash_handler(event):
     chat_id = event.chat_id
     if not is_tenant(chat_id):
@@ -668,6 +797,11 @@ async def direct_feature_slash_handler(event):
         await event.respond("⛔ Your PRO subscription is paused. Contact @apklord55 to renew.")
         return
     cmd = (event.pattern_match.group(1) or "").strip().lower()
+    if cmd not in ("profiles", "profile") and has_active_multi_profiles(chat_id, user_data) and _get_selected_profile_id(chat_id, user_data) is None:
+        pending_profile_action[chat_id] = ("feat", cmd)
+        p_txt, p_btns = _build_profile_picker_panel(chat_id, user_data)
+        await event.respond(p_txt, buttons=p_btns)
+        return
     await open_feature_in_bot(event, chat_id, cmd, respond_mode=True)
 
 @bot.on(events.CallbackQuery)
@@ -695,6 +829,119 @@ async def callback(event):
         return
 
     try:
+        # --- PROFILE PICKER & MANAGEMENT (NO EMOJIS) ---
+        if data == "switch_profile":
+            user_states[chat_id] = None
+            active_profiles.pop(chat_id, None)
+            p_txt, p_btns = _build_profile_picker_panel(chat_id, user_data)
+            await event.edit(p_txt, buttons=p_btns)
+            return
+
+        elif data == "menu_profiles":
+            user_states[chat_id] = None
+            p_txt, p_btns = _build_profiles_menu(chat_id, user_data)
+            await event.edit(p_txt, buttons=p_btns)
+            return
+
+        elif data.startswith("select_profile:"):
+            req_pid = normalize_profile_id(data.split(":", 1)[1])
+            if req_pid == "2" and (not is_vip_user(chat_id, user_data) or not has_profile_2(user_data)):
+                await event.answer("Profiles is a VIP (Lifetime PRO) feature. Message @apklord55.", alert=True)
+                p_txt, p_btns = _build_profiles_menu(chat_id, user_data)
+                await event.edit(p_txt, buttons=p_btns)
+                return
+            active_profiles[chat_id] = req_pid
+            user_states[chat_id] = None
+            pname = get_profile_name(user_data, req_pid)
+            pending = pending_profile_action.pop(chat_id, None)
+            await event.answer(f"Profile selected: {pname}")
+            if pending and pending[0] == "feat" and pending[1]:
+                await open_feature_in_bot(event, chat_id, pending[1], respond_mode=True)
+                return
+            await event.edit(
+                f"Active profile: **{pname}**\n\nManage forwarding rules, channels, and settings for this profile below.",
+                buttons=get_main_keyboard(chat_id)
+            )
+            return
+
+        elif data == "profile_create":
+            if not is_vip_user(chat_id, user_data):
+                await event.answer("VIP (Lifetime PRO) only. Message @apklord55 to upgrade.", alert=True)
+                p_txt, p_btns = _build_profiles_menu(chat_id, user_data)
+                await event.edit(p_txt, buttons=p_btns)
+                return
+            if has_profile_2(user_data):
+                await event.answer("Maximum of 2 profiles reached.", alert=True)
+                p_txt, p_btns = _build_profiles_menu(chat_id, user_data)
+                await event.edit(p_txt, buttons=p_btns)
+                return
+            user_states[chat_id] = {"step": "waiting_for_profile_create_name"}
+            await event.edit(
+                "**Create Profile 2**\n\nReply with a plain-text name for Profile 2 (max 24 characters, no emojis).\nExample: `Affiliate`",
+                buttons=[[Button.inline("Cancel", b"menu_profiles")]]
+            )
+            return
+
+        elif data.startswith("profile_rename:"):
+            req_pid = normalize_profile_id(data.split(":", 1)[1])
+            if not is_vip_user(chat_id, user_data):
+                await event.answer("VIP (Lifetime PRO) only. Message @apklord55 to upgrade.", alert=True)
+                return
+            if req_pid == "2" and not has_profile_2(user_data):
+                await event.answer("Profile 2 has not been created yet.", alert=True)
+                return
+            user_states[chat_id] = {"step": "waiting_for_profile_rename", "profile_id": req_pid}
+            cur_name = get_profile_name(user_data, req_pid)
+            await event.edit(
+                f"**Rename Profile {req_pid}**\n\nCurrent name: `{cur_name}`\n\nReply with a new plain-text name (max 24 characters, no emojis).",
+                buttons=[[Button.inline("Cancel", b"menu_profiles")]]
+            )
+            return
+
+        elif data in ("profile_pause:2", "profile_resume:2"):
+            paused_val = (data == "profile_pause:2")
+            updated_root, p_err = set_profile_paused(chat_id, "2", paused=paused_val)
+            if p_err:
+                await event.answer(p_err, alert=True)
+                return
+            await event.answer("Profile 2 paused." if paused_val else "Profile 2 resumed.")
+            p_txt, p_btns = _build_profiles_menu(chat_id, updated_root)
+            await event.edit(p_txt, buttons=p_btns)
+            return
+
+        elif data == "profile_delete_confirm:2":
+            p2_name = get_profile_name(user_data, "2")
+            await event.edit(
+                f"**Delete {p2_name}?**\n\nThis removes Profile 2 and its saved sources, targets, and rules. Profile 1 will not be affected.",
+                buttons=[
+                    [Button.inline("Confirm Delete Profile 2", b"profile_delete:2")],
+                    [Button.inline("Cancel", b"menu_profiles")],
+                ]
+            )
+            return
+
+        elif data == "profile_delete:2":
+            updated_root, _ = delete_profile_2(chat_id)
+            active_profiles[chat_id] = "1"
+            await event.answer("Profile 2 deleted.")
+            p_txt, p_btns = _build_profiles_menu(chat_id, updated_root)
+            await event.edit(p_txt, buttons=p_btns)
+            return
+
+        # Gate multi-profile users before entering any non-admin feature menu
+        _exempt_prefixes = ("admin_", "toggle_admin_", "ai_", "pro_", "check_official_join", "menu_about", "menu_support", "suggest_feature", "status", "status_check")
+        _auth_flow_cmds = ("connect_account", "manual_session", "login_phone", "login_qr", "resend_code", "disconnect_account")
+        if (
+            has_active_multi_profiles(chat_id, user_data)
+            and _get_selected_profile_id(chat_id, user_data) is None
+            and not data.startswith(_exempt_prefixes)
+            and not (not user_data.get('session_string') and data in _auth_flow_cmds)
+        ):
+            pending_profile_action[chat_id] = ("menu", None)
+            p_txt, p_btns = _build_profile_picker_panel(chat_id, user_data)
+            await event.edit(p_txt, buttons=p_btns)
+            return
+
         if data in ["status", "status_check"]:
             await event.answer("Refreshing status...")
             await event.edit(buttons=get_main_keyboard(chat_id))
@@ -757,7 +1004,7 @@ async def callback(event):
 
         elif data == "back_autoposting":
             user_states.pop(chat_id, None)
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             queue_len = len(user_data.get("drip_queue", []))
             text = f"🚀 **Auto-Posting Suite**\n\nControl the flow of your messages.\n\n**Messages in Queue:** {queue_len}"
             buttons = [
@@ -780,7 +1027,7 @@ async def callback(event):
             return
 
         elif data == "menu_autoposting":
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             queue_len = len(user_data.get("drip_queue", []))
             text = f"🚀 **Auto-Posting Suite**\n\nControl the flow of your messages.\n\n**Messages in Queue:** {queue_len}"
             buttons = [
@@ -797,7 +1044,7 @@ async def callback(event):
                 await event.answer("👨‍🍳 Still cooking... This feature is locked by the Admin.", alert=True)
                 return
                 
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             sleep_mode = user_data.get("sleep_mode", {})
             
             is_enabled = sleep_mode.get("enabled", False)
@@ -824,11 +1071,11 @@ async def callback(event):
             return
 
         elif data == "sleep_toggle":
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             sleep_mode = user_data.get("sleep_mode", {})
             sleep_mode["enabled"] = not sleep_mode.get("enabled", False)
             user_data["sleep_mode"] = sleep_mode
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             await event.answer("Sleep Mode toggled!", alert=False)
             
             # Refresh menu
@@ -871,7 +1118,7 @@ async def callback(event):
             return
 
         elif data == "menu_queue":
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             queue = user_data.get("drip_queue", [])
             
             if not queue:
@@ -894,19 +1141,19 @@ async def callback(event):
             return
             
         elif data == "queue_forward_all":
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             user_data["drip_interval"] = 0
             user_data["sleep_mode"] = user_data.get("sleep_mode", {})
             user_data["sleep_mode"]["enabled"] = False
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             await event.answer("Queue flushing initiated! Sleep mode & Drip interval have been disabled to allow instant sending.", alert=True)
             await event.edit("✅ **Queue Flushed**\n\nAll messages will be sent momentarily.", buttons=[[Button.inline("🔙 Back", b"back_autoposting")]])
             return
             
         elif data == "queue_clear":
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             user_data["drip_queue"] = []
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             await event.answer("Queue cleared!", alert=True)
             await event.edit("🗑️ **Queue Cleared**\n\nAll held messages have been deleted.", buttons=[[Button.inline("🔙 Back", b"back_autoposting")]])
             return
@@ -917,7 +1164,7 @@ async def callback(event):
                 await event.answer("👨‍🍳 Still cooking... This feature is locked by the Admin.", alert=True)
                 return
                 
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             interval = user_data.get("drip_interval", 0)
             queue_len = len(user_data.get("drip_queue", []))
             
@@ -951,7 +1198,7 @@ async def callback(event):
 
         elif data.startswith("drip_"):
             val = data[5:]  # e.g. "30", "60", "0", "custom"
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
 
             if val == "custom":
                 user_states[chat_id] = {"step": "waiting_for_drip"}
@@ -974,7 +1221,7 @@ async def callback(event):
                 else:
                     readable = f"{seconds // 60}m {seconds % 60}s"
                 msg = f"✅ Drip Posting **ENABLED**! One message will be sent every **{readable}**."
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             await event.answer(msg, alert=True)
             # Refresh the drip menu
             queue_len = len(user_data.get("drip_queue", []))
@@ -1013,7 +1260,7 @@ async def callback(event):
                 await event.answer("👨‍🍳 Still cooking... This feature is locked by the Admin.", alert=True)
                 return
                 
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             pin = user_data.get("deletion_pin", None)
             mirror = user_data.get("mirror_delete", False)
             auto_limit = user_data.get("auto_delete_limit", 0)
@@ -1045,9 +1292,9 @@ async def callback(event):
             return
 
         elif data == "del_toggle_mirror":
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             user_data["mirror_delete"] = not user_data.get("mirror_delete", False)
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             
             # Re-render menu directly
             pin = user_data.get("deletion_pin", None)
@@ -1097,7 +1344,7 @@ async def callback(event):
             
         elif data.startswith("wipe_"):
             val = data[5:]
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             if not user_data.get("deletion_pin"):
                 await event.answer("❌ You must set a Security PIN first!", alert=True)
                 return
@@ -1224,7 +1471,7 @@ async def callback(event):
                 "• **🚫 Works on Locked Channels:** Can copy posts even if saving/forwarding is turned off (up to 25MB).\n"
                 "• **📤 Copy One Post Manually:** Whenever you aren't inside a menu, just forward any message (or paste its `t.me/...` link) to grab its text and media.\n\n"
                 "**Quick Bot Shortcuts (Just Type Any):**\n"
-                "`/links` `/signals` `/payment` `/words` `/sources` `/targets` `/cta` `/image` `/video` `/drip` `/sleep` `/deletion` `/settings` `/guide`\n"
+                "`/links` `/signals` `/payment` `/words` `/sources` `/targets` `/profiles` `/cta` `/image` `/video` `/drip` `/sleep` `/deletion` `/settings` `/guide`\n"
                 "*(Tip: In any Telegram chat, type `@wprelaybot pause` or `@wprelaybot resume` to pause or resume!)*"
             )
             buttons = [
@@ -1239,11 +1486,11 @@ async def callback(event):
             if not toggles.get("payment_strip_unlocked", True) and not is_admin(chat_id):
                 await event.answer("🔒 Account Strip & Replace is currently locked by the Admin.", alert=True)
                 return
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             if data == "payment_mode_strip":
                 user_data["strip_payment_details"] = True
                 user_data["payment_details_mode"] = "strip"
-                save_user_data(chat_id, user_data)
+                _save_prof(chat_id, user_data)
                 await event.answer("🧹 Smart Strip mode activated!", alert=True)
             elif data == "payment_mode_replace":
                 if not str(user_data.get("payment_replacement_text") or "").strip():
@@ -1252,16 +1499,16 @@ async def callback(event):
                 else:
                     user_data["strip_payment_details"] = True
                     user_data["payment_details_mode"] = "replace"
-                    save_user_data(chat_id, user_data)
+                    _save_prof(chat_id, user_data)
                     await event.answer("🔄 Replace Account Details activated!", alert=True)
             elif data == "payment_mode_off":
                 user_data["strip_payment_details"] = False
-                save_user_data(chat_id, user_data)
+                _save_prof(chat_id, user_data)
                 await event.answer("🔴 Account Details protection turned OFF.", alert=True)
             elif data == "payment_clear_rep":
                 user_data["payment_replacement_text"] = ""
                 user_data["payment_details_mode"] = "strip"
-                save_user_data(chat_id, user_data)
+                _save_prof(chat_id, user_data)
                 await event.answer("🗑 Saved replacement text cleared.", alert=True)
             user_states[chat_id] = "waiting_for_payment_replace"
             txt, btns = _format_payment_menu(user_data)
@@ -1269,7 +1516,7 @@ async def callback(event):
             return
 
         elif data in ("menu_settings", "toggle_smart_delay", "toggle_anti_payment", "toggle_skip_voice"):
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             toggles = get_feature_toggles() or {}
             
             if data == "toggle_smart_delay":
@@ -1277,7 +1524,7 @@ async def callback(event):
                     await event.answer("🔒 Smart Delay is currently locked by the Admin.", alert=True)
                     return
                 user_data["smart_delay_enabled"] = not user_data.get("smart_delay_enabled", False)
-                save_user_data(chat_id, user_data)
+                _save_prof(chat_id, user_data)
                 status = "✅ ON" if user_data["smart_delay_enabled"] else "❌ OFF"
                 await event.answer(f"Smart Delay turned {status}!", alert=True)
                 
@@ -1286,7 +1533,7 @@ async def callback(event):
                     await event.answer("🔒 Account Strip & Replace is currently locked by the Admin.", alert=True)
                     return
                 user_data["strip_payment_details"] = not user_data.get("strip_payment_details", False)
-                save_user_data(chat_id, user_data)
+                _save_prof(chat_id, user_data)
                 status = "✅ ON" if user_data["strip_payment_details"] else "❌ OFF"
                 await event.answer(f"Account Strip / Replace turned {status}!", alert=True)
                 
@@ -1295,7 +1542,7 @@ async def callback(event):
                     await event.answer("🔒 Voice Filter is currently locked by the Admin.", alert=True)
                     return
                 user_data["disable_voicenotes"] = not user_data.get("disable_voicenotes", False)
-                save_user_data(chat_id, user_data)
+                _save_prof(chat_id, user_data)
                 status = "✅ ON" if user_data["disable_voicenotes"] else "❌ OFF"
                 await event.answer(f"Skip Voice Notes turned {status}!", alert=True)
                 
@@ -1441,10 +1688,11 @@ async def callback(event):
         # -----------------------------------------------------
         # CONFIGURATION MENUS
         # -----------------------------------------------------
-        user_data = get_user_data(chat_id)
-        if not user_data.get('session_string') and data.startswith("menu_"):
+        root_cfg = get_user_data(chat_id)
+        if not root_cfg.get('session_string') and data.startswith("menu_"):
             await event.answer("⚠️ You must connect your account first!", alert=True)
             return
+        user_data = get_profile_view(root_cfg, _eff_profile_id(chat_id, root_cfg))
 
         if data == "menu_sources":
             user_states[chat_id] = "waiting_for_sources"
@@ -1507,7 +1755,7 @@ async def callback(event):
                 await event.answer("🔒 This feature is currently locked by the Admin.", alert=True)
                 return
                 
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             btns = user_data.get("cta_buttons", [])
             
             msg = "🧲 **Call-to-Action Buttons [PRO]**\n\n"
@@ -1535,9 +1783,9 @@ async def callback(event):
             )
             
         elif data == "cta_clear":
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             user_data["cta_buttons"] = []
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             await event.answer("🗑 All buttons cleared!", alert=True)
             # Re-render menu
             btns = user_data.get("cta_buttons", [])
@@ -1582,7 +1830,7 @@ async def callback(event):
         elif data == "toggle_video_override":
             is_enabled = user_data.get("video_override_enabled", True)
             user_data["video_override_enabled"] = not is_enabled
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             
             new_status = not is_enabled
             current_url = user_data.get("video_swap_url", "")
@@ -1653,7 +1901,7 @@ async def callback(event):
 
         elif data == "toggle_signals":
             user_data["signal_image_enabled"] = not user_data.get("signal_image_enabled", False)
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             user_states[chat_id] = "waiting_for_signal_images"
             txt, btns = _format_signals_menu(user_data)
             await event.edit(txt, buttons=btns)
@@ -1662,7 +1910,7 @@ async def callback(event):
         elif data == "toggle_signal_mode":
             cur_mode = str(user_data.get("signal_image_mode") or "random").strip().lower()
             user_data["signal_image_mode"] = "sequence" if cur_mode != "sequence" else "random"
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             user_states[chat_id] = "waiting_for_signal_images"
             txt, btns = _format_signals_menu(user_data)
             await event.edit(txt, buttons=btns)
@@ -1674,7 +1922,7 @@ async def callback(event):
                 delete_signal_image_blob(chat_id, item)
             user_data["signal_images"] = []
             user_data["signal_image_enabled"] = False
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             user_states[chat_id] = "waiting_for_signal_images"
             txt, btns = _format_signals_menu(user_data)
             await event.edit(txt, buttons=btns)
@@ -1712,7 +1960,7 @@ async def callback(event):
         elif data == "toggle_image":
             is_enabled = user_data.get("image_override_enabled", True)
             user_data["image_override_enabled"] = not is_enabled
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             
             current_url = user_data.get("image_swap_url", "")
             current_path = user_data.get("image_swap_path", "")
@@ -2313,7 +2561,9 @@ async def text_handler(event):
         return
         
     text = (event.text or '').replace('`', '').strip()
-    user_data = get_user_data(chat_id)
+    root_data = get_user_data(chat_id)
+    active_pid = _eff_profile_id(chat_id, root_data)
+    user_data = get_profile_view(root_data, active_pid)
 
     # -----------------------------------------------------
     # OTP LOGIN FLOW (Multi-step dict state)
@@ -2329,7 +2579,7 @@ async def text_handler(event):
             user_data["ai_watermark_target"] = text.strip()
             await event.respond(f"✅ Active! The AI will now hunt for `{text}` and remove it from images.", buttons=get_main_keyboard(chat_id))
         
-        save_user_data(chat_id, user_data)
+        _save_prof(chat_id, user_data)
         user_states[chat_id] = None
         
     elif state == "waiting_for_watermark_replace":
@@ -2352,11 +2602,56 @@ async def text_handler(event):
             user_data["ai_watermark_replace"] = new_t
             await event.respond(f"✅ Active! The AI will now hunt for `{old_t}` and replace it with `{new_t}`.", buttons=get_main_keyboard(chat_id))
             
-        save_user_data(chat_id, user_data)
+        _save_prof(chat_id, user_data)
         user_states[chat_id] = None
         
     elif isinstance(state, dict):
         step = state.get("step")
+
+        # --- PROFILE CREATE / RENAME (NO EMOJIS) ---
+        if step == "waiting_for_profile_create_name":
+            updated_root, c_err = create_profile_2(chat_id, raw_name=text)
+            user_states[chat_id] = None
+            if c_err:
+                await event.respond(c_err, buttons=[[Button.inline("Back to Profiles", b"menu_profiles")]])
+                return
+            p2_name = get_profile_name(updated_root, "2")
+            active_profiles[chat_id] = "2"
+            await event.respond(
+                f"Profile 2 created as **{p2_name}** and selected.\n\nSet its Sources, Targets, and rules now. Profile 1 was not changed.",
+                buttons=get_main_keyboard(chat_id)
+            )
+            return
+
+        elif step == "waiting_for_profile_rename":
+            target_pid = normalize_profile_id(state.get("profile_id", "1"))
+            updated_root, clean_name, r_status = rename_profile(chat_id, target_pid, text)
+            if updated_root is None:
+                await event.respond(r_status or "Please send a plain-text name (no emojis).", buttons=[[Button.inline("Cancel", b"menu_profiles")]])
+                return
+            user_states[chat_id] = None
+            note = " (emojis removed)" if r_status == "stripped" else ""
+            await event.respond(f"Profile {target_pid} renamed to **{clean_name}**{note}.", buttons=get_main_keyboard(chat_id))
+            return
+
+        # --- SLEEP MODE SETTINGS ---
+        elif step == "waiting_for_sleep_settings":
+            import re as _sleep_re
+            parts = [p.strip() for p in text.split("-")]
+            m_full = _sleep_re.match(r"^\s*(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})\s*-\s*(-?\d+(?:\.\d+)?)\s*$", text)
+            if not m_full:
+                await event.respond("Invalid format. Use `22:00 - 08:00 - 0` or `22:00 - 08:00 - -5`.", buttons=[[Button.inline("Cancel", b"menu_sleep")]])
+                return
+            s_time, e_time, off_raw = m_full.group(1), m_full.group(2), m_full.group(3)
+            cur_sleep = dict(user_data.get("sleep_mode") or {})
+            cur_sleep["start_time"] = s_time
+            cur_sleep["end_time"] = e_time
+            cur_sleep["timezone_offset"] = float(off_raw)
+            cur_sleep["enabled"] = True
+            update_profile_fields(chat_id, active_pid, {"sleep_mode": cur_sleep})
+            user_states[chat_id] = None
+            await event.respond(f"Sleep Mode updated and turned ON: `{s_time}` to `{e_time}` (UTC {off_raw}).", buttons=get_main_keyboard(chat_id))
+            return
         
         # --- DRIP POSTING ---
         if step == "waiting_for_drip":
@@ -2365,11 +2660,11 @@ async def text_handler(event):
                 return
                 
             interval = int(text)
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             user_data["drip_interval"] = interval
             if interval == 0:
                 user_data["drip_queue"] = [] # Clear queue if disabled
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             
             if interval > 0:
                 if interval < 60:
@@ -2390,9 +2685,9 @@ async def text_handler(event):
             if not text.isdigit() or len(text) != 4:
                 await event.respond("❌ Invalid PIN. Please enter exactly 4 digits (e.g. 1234).")
                 return
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             user_data["deletion_pin"] = text
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             await event.respond("✅ **Security PIN Set Successfully!**\n\nYou can now execute manual wipes.", buttons=get_main_keyboard(chat_id))
             user_states[chat_id] = None
             return
@@ -2402,9 +2697,9 @@ async def text_handler(event):
                 await event.respond("❌ Invalid limit. Please enter a valid number (e.g. 50).")
                 return
             limit = int(text)
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             user_data["auto_delete_limit"] = limit
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             
             if limit > 0:
                 await event.respond(f"✅ **Auto-Delete Limit Set!**\n\nThe bot will now keep exactly {limit} messages in your Target channels. Older messages will be deleted automatically as new ones arrive.", buttons=get_main_keyboard(chat_id))
@@ -2417,7 +2712,7 @@ async def text_handler(event):
         elif step == "waiting_for_wipe_pin":
             try: await event.message.delete()
             except: pass
-            user_data = get_user_data(chat_id)
+            user_data = _get_prof(chat_id)
             pin = user_data.get("deletion_pin")
             if text != pin:
                 await event.respond("❌ **INCORRECT PIN!** Wipe canceled.", buttons=get_main_keyboard(chat_id))
@@ -2429,7 +2724,7 @@ async def text_handler(event):
             
             # Queue the wipe command for the forwarder engine
             user_data["pending_wipe"] = wipe_type
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             user_states[chat_id] = None
             return
 
@@ -2628,7 +2923,7 @@ async def text_handler(event):
                 user_data["text_swaps"][old_w] = new_w
                 await event.respond(f"✅ Success! I will now replace `{old_w}` ➡️ `{new_w}`", buttons=get_main_keyboard(chat_id))
             
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             user_states[chat_id] = None
             return
 
@@ -2641,7 +2936,7 @@ async def text_handler(event):
                 user_data["sources"] = []
             else:
                 user_data["targets"] = []
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             user_states[chat_id] = None
             await event.respond("✅ Cleared successfully!", buttons=get_main_keyboard(chat_id))
             return
@@ -2683,20 +2978,29 @@ async def text_handler(event):
         removed = []
         
         if state == "waiting_for_sources":
-            current_list = user_data.get("sources", [])
+            current_list = list(user_data.get("sources", []) or [])
+            conflicts = []
             for item in new_items:
                 if item in current_list:
                     current_list.remove(item)
                     removed.append(item)
                 else:
+                    conflict_pid, conflict_name = find_source_conflict_profile(root_data, item, target_profile_id=active_pid)
+                    if conflict_pid:
+                        conflicts.append(f"{item} (already in {conflict_name})")
+                        continue
                     if len(current_list) >= 15:
                         await event.respond("⚠️ You can only have a maximum of 15 sources. Some items were not added.")
                         break
                     current_list.append(item)
                     added.append(item)
             user_data["sources"] = current_list
+            if conflicts:
+                await event.respond(
+                    "Skipped shared source(s): " + ", ".join(conflicts) + ". A source channel can only belong to one profile."
+                )
         else:
-            current_list = user_data.get("targets", [])
+            current_list = list(user_data.get("targets", []) or [])
             for item in new_items:
                 if item in current_list:
                     current_list.remove(item)
@@ -2709,7 +3013,7 @@ async def text_handler(event):
                     added.append(item)
             user_data["targets"] = current_list
             
-        save_user_data(chat_id, user_data)
+        _save_prof(chat_id, user_data)
         user_states[chat_id] = None
         
         res_msg = ""
@@ -2726,12 +3030,12 @@ async def text_handler(event):
             raw_link_val = text.split("=", 1)[1].strip()
             if raw_link_val.upper() == "CLEAR":
                 user_data["replace_all_links_with"] = ""
-                save_user_data(chat_id, user_data)
+                _save_prof(chat_id, user_data)
                 user_states[chat_id] = None
                 await event.respond("✅ Global link cleared! Specific Link Rules still apply if set.", buttons=get_main_keyboard(chat_id))
             else:
                 user_data["replace_all_links_with"] = raw_link_val
-                save_user_data(chat_id, user_data)
+                _save_prof(chat_id, user_data)
                 user_states[chat_id] = None
                 await event.respond("✅ Global / positional link(s) updated!", buttons=get_main_keyboard(chat_id))
         elif upper_text.startswith("RULE="):
@@ -2758,7 +3062,7 @@ async def text_handler(event):
             if not updated:
                 rules.append({"match": m_kw, "replace": rep_url})
             user_data["link_rules"] = rules
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             user_states[chat_id] = None
             target_desc = rep_url if (rep_url and rep_url.upper() != "KEEP") else "KEEP ORIGINAL"
             await event.respond(f"✅ Saved Specific Link Rule: `{m_kw}` ➡️ `{target_desc}`", buttons=get_main_keyboard(chat_id))
@@ -2766,27 +3070,27 @@ async def text_handler(event):
             m_kw = text.split("=", 1)[1].strip().lower()
             rules = [r for r in (user_data.get("link_rules", []) or []) if not (isinstance(r, dict) and str(r.get("match", "")).strip().lower() == m_kw)]
             user_data["link_rules"] = rules
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             user_states[chat_id] = None
             await event.respond(f"🗑️ Removed link rule matching `{m_kw}`.", buttons=get_main_keyboard(chat_id))
         elif upper_text == "CLEARRULES":
             user_data["link_rules"] = []
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             user_states[chat_id] = None
             await event.respond("🗑️ All Specific Link Rules cleared!", buttons=get_main_keyboard(chat_id))
         elif upper_text.startswith("USER="):
             user_data["replace_all_usernames_with"] = text.split("=", 1)[1].strip()
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             user_states[chat_id] = None
             await event.respond("✅ Global username updated!", buttons=get_main_keyboard(chat_id))
         elif upper_text.startswith("EXCLUDE="):
             user_data["exclude_link_keywords"] = text.split("=", 1)[1].strip()
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             user_states[chat_id] = None
             await event.respond("✅ Link exclusions updated!", buttons=get_main_keyboard(chat_id))
         elif upper_text == "CLEAR EXCLUDE":
             user_data["exclude_link_keywords"] = ""
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             user_states[chat_id] = None
             await event.respond("✅ Link exclusions cleared!", buttons=get_main_keyboard(chat_id))
         else:
@@ -2799,7 +3103,8 @@ async def text_handler(event):
             await event.respond("✅ Image override cleared!", buttons=get_main_keyboard(chat_id))
         elif event.photo:
             os.makedirs(os.path.join("database", "images"), exist_ok=True)
-            path = os.path.join("database", "images", f"{chat_id}.jpg")
+            img_fname = f"{chat_id}_p2.jpg" if active_pid == "2" else f"{chat_id}.jpg"
+            path = os.path.join("database", "images", img_fname)
             await event.download_media(file=path)
             user_data["image_swap_url"] = ""
             user_data["image_swap_path"] = path
@@ -2812,7 +3117,7 @@ async def text_handler(event):
             await event.respond("❌ Please send a Photo, a valid URL, or type CLEAR.", buttons=get_main_keyboard(chat_id))
             return
             
-        save_user_data(chat_id, user_data)
+        _save_prof(chat_id, user_data)
         user_states[chat_id] = None
     elif state == "waiting_for_signal_images":
         import uuid
@@ -2831,10 +3136,11 @@ async def text_handler(event):
         )
         if event.photo or is_image_doc:
             raw_bytes = await event.download_media(file=bytes)
-            img_id = f"sig_{uuid.uuid4().hex[:12]}"
+            sig_prefix = "p2_" if active_pid == "2" else "sig_"
+            img_id = f"{sig_prefix}{uuid.uuid4().hex[:12]}"
             try:
                 rec = save_signal_image_bytes(chat_id, img_id, raw_bytes, orig_name=f"mines_{img_id[-6:]}.jpg")
-                updated, added, overflow = append_signal_image_records(chat_id, [rec], auto_enable=True)
+                updated, added, overflow = append_signal_image_records(chat_id, [rec], auto_enable=True, profile_id=active_pid)
                 total = len(updated.get("signal_images") or [])
                 if added > 0:
                     await event.respond(
@@ -2862,41 +3168,42 @@ async def text_handler(event):
                 delete_signal_image_blob(chat_id, item)
             user_data["signal_images"] = []
             user_data["signal_image_enabled"] = False
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             await event.respond("🗑 All Mines signal images cleared and replacer paused.", buttons=done_btn)
             return
         if upper_clean in ("ON", "ENABLE"):
             user_data["signal_image_enabled"] = True
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             await event.respond(f"🟢 Mines Signal Multi-Image Pool turned **ON** ({len(user_data.get('signal_images') or [])} images).", buttons=done_btn)
             return
         if upper_clean in ("OFF", "DISABLE"):
             user_data["signal_image_enabled"] = False
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             await event.respond("🔴 Mines Signal Multi-Image Pool turned **OFF**.", buttons=done_btn)
             return
         if upper_clean.startswith("MODE="):
             mode_val = txt_clean.split("=", 1)[1].strip().lower()
             user_data["signal_image_mode"] = "sequence" if mode_val in ("sequence", "seq", "order", "ordered") else "random"
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             await event.respond(f"✅ Pick mode set to `{user_data['signal_image_mode']}`.", buttons=done_btn)
             return
         if upper_clean.startswith("KEYWORDS="):
             user_data["signal_image_keywords"] = txt_clean.split("=", 1)[1].strip()[:400]
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             await event.respond(f"✅ Extra keywords updated: `{user_data['signal_image_keywords'] or '(none)'}`", buttons=done_btn)
             return
         if upper_clean == "CLEAR KEYWORDS":
             user_data["signal_image_keywords"] = ""
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             await event.respond("✅ Extra keywords cleared (built-in Mines signal detection remains active).", buttons=done_btn)
             return
 
         url_matches = [u.strip() for u in _re.split(r'[\r\n\s]+', txt_clean) if u.strip().lower().startswith(("http://", "https://"))]
         if url_matches:
+            sig_prefix = "p2_" if active_pid == "2" else "sig_"
             recs = [
                 {
-                    "id": f"sig_{uuid.uuid4().hex[:12]}",
+                    "id": f"{sig_prefix}{uuid.uuid4().hex[:12]}",
                     "name": u.split("?")[0].rstrip("/").split("/")[-1][:120] or "image_url",
                     "path": "",
                     "url": u,
@@ -2907,7 +3214,7 @@ async def text_handler(event):
                 }
                 for u in url_matches
             ]
-            updated, added, overflow = append_signal_image_records(chat_id, recs, auto_enable=True)
+            updated, added, overflow = append_signal_image_records(chat_id, recs, auto_enable=True, profile_id=active_pid)
             total = len(updated.get("signal_images") or [])
             extra = f" ({overflow} skipped due to 30-image limit)" if overflow else ""
             await event.respond(f"✅ Added **{added}** image link(s) to Mines Signal Pool (**{total} / {MAX_SIGNAL_IMAGES}**){extra}.", buttons=done_btn)
@@ -2919,27 +3226,27 @@ async def text_handler(event):
         )
         return
     elif state == "waiting_for_payment_replace":
-        user_data = get_user_data(chat_id)
+        user_data = _get_prof(chat_id)
         txt_clean = text.strip()
         upper_clean = txt_clean.upper()
         back_btns = [[Button.inline("⚙️ Back to Settings", b"menu_settings")], [Button.inline("🏠 Main Menu", b"back")]]
         if upper_clean == "CLEAR":
             user_data["payment_replacement_text"] = ""
             user_data["payment_details_mode"] = "strip"
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             user_states[chat_id] = None
             await event.respond("🗑 Replacement account details cleared (Smart Strip remains active if ON).", buttons=back_btns)
             return
         if upper_clean == "OFF":
             user_data["strip_payment_details"] = False
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             user_states[chat_id] = None
             await event.respond("🔴 Account Details Strip & Replace turned **OFF**.", buttons=back_btns)
             return
         if upper_clean == "STRIP":
             user_data["strip_payment_details"] = True
             user_data["payment_details_mode"] = "strip"
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             user_states[chat_id] = None
             await event.respond("🧹 Switched to **Smart Strip** mode (competitor accounts will be removed).", buttons=back_btns)
             return
@@ -2947,7 +3254,7 @@ async def text_handler(event):
             user_data["payment_replacement_text"] = txt_clean[:1200]
             user_data["payment_details_mode"] = "replace"
             user_data["strip_payment_details"] = True
-            save_user_data(chat_id, user_data)
+            _save_prof(chat_id, user_data)
             user_states[chat_id] = None
             await event.respond(
                 f"✅ **Account Replacement Saved & Activated!**\n\nAny detected bank account or crypto wallet block will now be replaced cleanly with:\n`{txt_clean[:600]}`",
@@ -2957,14 +3264,15 @@ async def text_handler(event):
         await event.respond("❌ Reply with your replacement bank/crypto details, or `STRIP`, `OFF`, `CLEAR`.")
         return
     elif state == "waiting_for_video":
-        user_data = get_user_data(chat_id)
+        user_data = _get_prof(chat_id)
         if text.upper() == "CLEAR":
             user_data["video_swap_url"] = ""
             user_data["video_swap_path"] = ""
             await event.respond(" \U0001f5bc\ufe0f Video override cleared!", buttons=get_main_keyboard(chat_id))
         elif getattr(event.message, 'video', None) or getattr(event.message, 'document', None):
             m = await event.respond(" \u23f3 Downloading video, please wait...")
-            path = await event.message.download_media(file=f"database/images/{chat_id}_vid_override")
+            vid_fname = f"{chat_id}_p2_vid_override" if active_pid == "2" else f"{chat_id}_vid_override"
+            path = await event.message.download_media(file=f"database/images/{vid_fname}")
             user_data["video_swap_path"] = path
             user_data["video_swap_url"] = ""
             await m.edit(" \U0001f3a5 Video override set from your file!", buttons=get_main_keyboard(chat_id))
@@ -2976,7 +3284,7 @@ async def text_handler(event):
             await event.respond(" \u26a0\ufe0f Please send a Video file, a valid URL, or type CLEAR.", buttons=get_main_keyboard(chat_id))
             return
             
-        save_user_data(chat_id, user_data)
+        _save_prof(chat_id, user_data)
         user_states[chat_id] = None
         
     # -----------------------------------------------------
@@ -2994,12 +3302,12 @@ async def text_handler(event):
         if not btn_url.startswith("http"):
             btn_url = "https://" + btn_url
             
-        user_data = get_user_data(chat_id)
+        user_data = _get_prof(chat_id)
         if "cta_buttons" not in user_data:
             user_data["cta_buttons"] = []
             
         user_data["cta_buttons"].append({"text": btn_text, "url": btn_url})
-        save_user_data(chat_id, user_data)
+        _save_prof(chat_id, user_data)
         
         user_states[chat_id] = None
         await event.respond(f"✅ Added Button:\n`{btn_text}` -> {btn_url}", buttons=get_main_keyboard(chat_id))
